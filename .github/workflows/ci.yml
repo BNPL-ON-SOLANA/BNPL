@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lanes:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: program
+            path: program
+            test: ci:test
+          - name: backend
+            path: backend
+            test: test
+          - name: app
+            path: app
+            test: test
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install lane packages
+        shell: bash
+        run: |
+          if [ ! -d "${{ matrix.path }}" ]; then exit 0; fi
+          if [ -f "${{ matrix.path }}/package.json" ]; then
+            npm ci --prefix "${{ matrix.path }}"
+          elif [ -f "${{ matrix.path }}/Cargo.toml" ]; then
+            rustup show active-toolchain
+          else
+            exit 0
+          fi
+
+      - name: Test lane
+        shell: bash
+        run: |
+          if [ ! -d "${{ matrix.path }}" ]; then exit 0; fi
+          if [ -f "${{ matrix.path }}/package.json" ]; then
+            npm run "${{ matrix.test }}" --prefix "${{ matrix.path }}"
+          elif [ -f "${{ matrix.path }}/Cargo.toml" ]; then
+            cargo test --manifest-path "${{ matrix.path }}/Cargo.toml"
+          else
+            exit 0
+          fi

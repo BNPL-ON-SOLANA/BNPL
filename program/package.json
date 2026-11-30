@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "build": "NO_DNA=1 anchor build --tools-version v1.52 --arch v2",
+    "ci:test": "npm run typecheck && tsx --test tests/**/*.test.ts",
     "test": "npm run build && npm run typecheck && tsx --test tests/**/*.test.ts",
     "typecheck": "tsc --noEmit"
   },

@@ -5,6 +5,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "test": "npm run typecheck && npm run build",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
