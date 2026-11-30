@@ -1,0 +1,17 @@
+{
+  "name": "bnpl-program",
+  "private": true,
+  "scripts": {
+    "build": "NO_DNA=1 anchor build --tools-version v1.52 --arch v2",
+    "test": "npm run build && npm run typecheck && tsx --test tests/**/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@solana/kit": "^8.6.0",
+    "@solana/kit-plugin-litesvm": "^0.23.0",
+    "@solana/kit-plugin-signer": "^0.23.0",
+    "@types/node": "^26.6.6",
+    "tsx": "^4.23.15",
+    "typescript": "^5.7.3"
+  }
+}
