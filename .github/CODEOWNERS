@@ -1,0 +1,4 @@
+# Replace each placeholder handle before relying on code ownership rules.
+/program/ @REPLACE_WITH_LAOLU_HANDLE
+/backend/ @REPLACE_WITH_JAMES_HANDLE
+/app/ @REPLACE_WITH_GEORGE_HANDLE
