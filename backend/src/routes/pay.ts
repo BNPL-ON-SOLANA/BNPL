@@ -2,6 +2,8 @@ import { PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@
 import { Router } from "express";
 import { z } from "zod";
 import { ApiError } from "../errors/api-error.js";
+import { MockChainReader } from "../chain/reader.js";
+import { advisoryCreditCheck } from "../services/credit-check.js";
 import { MerchantService } from "../services/merchant-service.js";
 
 const requestSchema = z.object({
@@ -11,6 +13,7 @@ const requestSchema = z.object({
 });
 
 const merchantService = new MerchantService();
+const chainReader = new MockChainReader();
 const mockRecentBlockhash = new PublicKey("SysvarRecentB1ockHashes11111111111111111111").toBase58();
 
 function parsePublicKey(value: string, field: string): PublicKey {
@@ -40,7 +43,7 @@ payRouter.get("/pay/:merchantId", (request, response, next) => {
   }
 });
 
-payRouter.post("/pay/:merchantId", (request, response, next) => {
+payRouter.post("/pay/:merchantId", async (request, response, next) => {
   try {
     const merchant = getMerchant(request.params.merchantId);
     const parsed = requestSchema.safeParse(request.body);
@@ -50,6 +53,10 @@ payRouter.post("/pay/:merchantId", (request, response, next) => {
 
     const customer = parsePublicKey(parsed.data.account, "account");
     const reference = parsePublicKey(parsed.data.reference, "reference");
+    const decision = await advisoryCreditCheck(chainReader, customer, merchant.wallet, BigInt(parsed.data.amount));
+    if (!decision.allowed) {
+      throw new ApiError(422, decision.reason, `Advisory credit check refused: ${decision.reason}`);
+    }
     const transaction = new Transaction({
       feePayer: customer,
       recentBlockhash: mockRecentBlockhash,

@@ -27,3 +27,5 @@ Run `npm run dev`.
 The health endpoint is `GET /health`.
 
 Use `CHAIN_MODE=mock` until the program IDL is available.
+
+The credit check is advisory only. The on chain program is final.
