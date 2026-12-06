@@ -1,14 +1,15 @@
-import { PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
 import { Router } from "express";
 import { z } from "zod";
 import { ApiError } from "../errors/api-error.js";
 import { MockChainReader } from "../chain/reader.js";
 import { advisoryCreditCheck } from "../services/credit-check.js";
 import { MerchantService } from "../services/merchant-service.js";
+import { buildAuthorizePurchase } from "../chain/builders.js";
 
 const requestSchema = z.object({
   account: z.string().min(1),
-  amount: z.coerce.number().finite().positive().max(1_000_000_000),
+  amount: z.coerce.number().int().finite().positive().max(1_000_000_000),
   reference: z.string().min(1),
 });
 
@@ -57,23 +58,11 @@ payRouter.post("/pay/:merchantId", async (request, response, next) => {
     if (!decision.allowed) {
       throw new ApiError(422, decision.reason, `Advisory credit check refused: ${decision.reason}`);
     }
-    const transaction = new Transaction({
-      feePayer: customer,
-      recentBlockhash: mockRecentBlockhash,
-    }).add(
-      new TransactionInstruction({
-        programId: SystemProgram.programId,
-        keys: [
-          { pubkey: customer, isSigner: true, isWritable: true },
-          { pubkey: merchant.wallet, isSigner: false, isWritable: true },
-          { pubkey: reference, isSigner: false, isWritable: false },
-        ],
-        data: Buffer.from(`bnpl:${merchant.id}:${parsed.data.amount}`),
-      }),
-    );
+    const built = buildAuthorizePurchase(customer, BigInt(parsed.data.amount));
+    built.transaction.instructions[0].keys.push({ pubkey: reference, isSigner: false, isWritable: false });
 
     response.json({
-      transaction: transaction.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64"),
+      transaction: built.transaction.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64"),
       message: "Review and sign this purchase in your wallet",
     });
   } catch (error) {
