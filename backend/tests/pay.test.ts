@@ -17,6 +17,8 @@ describe("Solana Pay request", () => {
     expect(response.status).toBe(200);
     expect(response.body.transaction).toMatch(/^[A-Za-z0-9+/]+=*$/);
     expect(response.body.message).toContain("sign");
+    const transaction = (await import("@solana/web3.js")).Transaction.from(Buffer.from(response.body.transaction, "base64"));
+    expect(transaction.signatures.some(({ signature }) => signature !== null)).toBe(false);
   });
 
   it("returns safe errors for invalid input", async () => {
@@ -30,6 +32,12 @@ describe("Solana Pay request", () => {
     const response = await request(createApp()).get("/pay/unknown");
     expect(response.status).toBe(404);
     expect(response.body.error.code).toBe("MERCHANT_NOT_REGISTERED");
+  });
+
+  it("rejects a reference that has no pending order", async () => {
+    const response = await request(createApp()).post("/purchases/confirm").send({ signature: "a".repeat(64), reference: "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ" });
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe("ORDER_NOT_FOUND");
   });
 
   it.each([0, -1, 1_000_000_001])("rejects amount %s", async (amount) => {
