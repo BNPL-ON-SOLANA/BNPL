@@ -12,10 +12,14 @@ export function createApp(store: PurchaseStore = new SqlitePurchaseStore(":memor
   app.use(express.json());
   app.use(healthRouter);
   app.use(createPayRouter(new MerchantService(), chainReader, store));
-  app.use(createPurchaseRouter(store));
+  app.use(createPurchaseRouter(store, chainReader));
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
     if (error instanceof ApiError) {
       response.status(error.statusCode).json({ error: { code: error.code, message: error.message } });
+      return;
+    }
+    if (typeof error === "object" && error !== null && "code" in error && String(error.code).startsWith("SQLITE_CONSTRAINT")) {
+      response.status(409).json({ error: { code: "CONFLICT", message: "The order already exists" } });
       return;
     }
     response.status(500).json({ error: { code: "INTERNAL_ERROR", message: "An unexpected error occurred" } });

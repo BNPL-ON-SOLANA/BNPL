@@ -1,10 +1,12 @@
-import { PublicKey } from "@solana/web3.js";
+import { Connection, PublicKey } from "@solana/web3.js";
 import type { CustomerCreditAccount, MerchantAccount, PoolConfig } from "./contract.js";
+import type { PendingOrder, PurchaseState } from "../services/purchase-store.js";
 
 export interface ChainReader {
   getCreditAccount(customer: PublicKey): Promise<CustomerCreditAccount | null>;
   getPoolConfig(): Promise<PoolConfig>;
   getMerchantAccount(merchant: PublicKey): Promise<MerchantAccount | null>;
+  confirmPurchase(signature: string, order: PendingOrder): Promise<PurchaseState>;
 }
 
 export class MockChainReader implements ChainReader {
@@ -20,10 +22,21 @@ export class MockChainReader implements ChainReader {
   async getCreditAccount(_customer: PublicKey) { return this.credit; }
   async getPoolConfig() { return { admin: "11111111111111111111111111111111", vault: this.vaultBalance.toString() }; }
   async getMerchantAccount(_merchant: PublicKey) { return { owner: "11111111111111111111111111111111", active: true }; }
+  async confirmPurchase(_signature: string, order: PendingOrder): Promise<PurchaseState> {
+    return { purchaseId: order.purchaseId, signature: _signature, customer: order.customer, merchant: order.merchant, originalAmount: order.amount, outstandingDebt: order.amount, amountRepaid: "0", dueAt: String(order.createdAt + 30 * 24 * 60 * 60), status: "Outstanding" };
+  }
 }
 
 export class RealChainReader implements ChainReader {
+  constructor(private readonly connection: Connection, private readonly programId: PublicKey) {}
   async getCreditAccount(_customer: PublicKey): Promise<CustomerCreditAccount | null> { throw new Error("Real chain reader requires the published program IDL"); }
   async getPoolConfig(): Promise<PoolConfig> { throw new Error("Real chain reader requires the published program IDL"); }
   async getMerchantAccount(_merchant: PublicKey): Promise<MerchantAccount | null> { throw new Error("Real chain reader requires the published program IDL"); }
+  async confirmPurchase(signature: string, order: PendingOrder): Promise<PurchaseState> {
+    const transaction = await this.connection.getParsedTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+    if (!transaction || transaction.meta?.err) throw new Error("Transaction failed or was not found");
+    const hasProgramInstruction = transaction.transaction.message.instructions.some((instruction) => "programId" in instruction && instruction.programId.equals(this.programId));
+    if (!hasProgramInstruction) throw new Error("Transaction does not call the BNPL program");
+    throw new Error("Real purchase record decoding requires the published program IDL");
+  }
 }

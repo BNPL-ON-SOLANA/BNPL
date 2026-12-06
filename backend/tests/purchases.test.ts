@@ -4,12 +4,13 @@ import { describe, expect, it } from "vitest";
 import { createApp } from "../src/server.js";
 
 const wallet = new PublicKey("11111111111111111111111111111111").toBase58();
-const purchaseId = "0123456789abcdef0123456789abcdef";
+const reference = "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ";
 
 describe("purchase tracking", () => {
   it("confirms a mock signature and returns customer history", async () => {
     const app = createApp();
-    const confirmed = await request(app).post("/purchases/confirm").send({ signature: "a".repeat(64), customer: wallet, merchant: wallet, purchaseId, amount: 50 });
+    const order = await request(app).post("/pay/demo-merchant").query({ amount: 50, reference }).send({ account: wallet });
+    const confirmed = await request(app).post("/purchases/confirm").send({ signature: "a".repeat(64), reference });
     expect(confirmed.status).toBe(201);
     const credit = await request(app).get(`/customers/${wallet}/credit`);
     const history = await request(app).get(`/customers/${wallet}/purchases`);
@@ -19,7 +20,8 @@ describe("purchase tracking", () => {
 
   it("rejects a duplicate purchase ID", async () => {
     const app = createApp();
-    const body = { signature: "b".repeat(64), customer: wallet, merchant: wallet, purchaseId, amount: 50 };
+    await request(app).post("/pay/demo-merchant").query({ amount: 50, reference }).send({ account: wallet });
+    const body = { signature: "b".repeat(64), reference };
     expect((await request(app).post("/purchases/confirm").send(body)).status).toBe(201);
     const duplicate = await request(app).post("/purchases/confirm").send(body);
     expect(duplicate.status).toBe(409);
