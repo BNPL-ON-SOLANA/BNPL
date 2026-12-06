@@ -27,4 +27,11 @@ describe("purchase tracking", () => {
     expect(duplicate.status).toBe(409);
     expect(duplicate.body.error.code).toBe("DUPLICATE_PURCHASE_ID");
   });
+
+  it("can resolve the latest mock order without a reference", async () => {
+    const app = createApp();
+    await request(app).post("/pay/demo-merchant").query({ amount: 50, reference }).send({ account: wallet });
+    const confirmed = await request(app).post("/purchases/confirm").send({ signature: "d".repeat(64) });
+    expect(confirmed.status).toBe(201);
+  });
 });

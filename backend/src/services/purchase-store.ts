@@ -24,6 +24,7 @@ export interface PendingOrder {
 export interface PurchaseStore {
   savePendingOrder(order: PendingOrder): void;
   getPendingOrder(reference: string): PendingOrder | null;
+  listPendingOrders(): PendingOrder[];
   hasPurchase(purchaseId: string): boolean;
   savePurchase(purchase: PurchaseState): void;
   listPurchases(customer: string): PurchaseState[];
@@ -63,6 +64,10 @@ export class SqlitePurchaseStore implements PurchaseStore {
 
   getPendingOrder(reference: string) {
     return this.db.prepare("SELECT reference, purchase_id as purchaseId, amount, merchant, customer, created_at as createdAt FROM pending_orders WHERE reference = ?").get(reference) as PendingOrder | null;
+  }
+
+  listPendingOrders() {
+    return this.db.prepare("SELECT reference, purchase_id as purchaseId, amount, merchant, customer, created_at as createdAt FROM pending_orders ORDER BY created_at DESC").all() as PendingOrder[];
   }
 
   hasPurchase(purchaseId: string) {

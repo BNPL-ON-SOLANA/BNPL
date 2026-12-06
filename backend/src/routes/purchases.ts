@@ -20,7 +20,9 @@ export function createPurchaseRouter(store: PurchaseStore, reader: ChainReader) 
     try {
       const parsed = confirmSchema.safeParse(request.body);
       if (!parsed.success) throw new ApiError(400, "INVALID_REQUEST", "signature and optional reference are required");
-      const order = parsed.data.reference ? store.getPendingOrder(wallet(parsed.data.reference, "reference")) : null;
+      const candidates = parsed.data.reference ? [store.getPendingOrder(wallet(parsed.data.reference, "reference"))].filter((order): order is NonNullable<typeof order> => order !== null) : store.listPendingOrders();
+      const resolvedReference = await reader.findPendingOrderReference(parsed.data.signature, candidates);
+      const order = resolvedReference ? store.getPendingOrder(resolvedReference) : null;
       if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "No pending order exists for this reference");
       if (store.hasPurchase(order.purchaseId)) throw new ApiError(409, "DUPLICATE_PURCHASE_ID", "Purchase ID was already confirmed");
       const purchase = await reader.confirmPurchase(parsed.data.signature, order);

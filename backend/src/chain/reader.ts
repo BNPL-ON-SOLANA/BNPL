@@ -8,6 +8,7 @@ export interface ChainReader {
   getPoolConfig(): Promise<PoolConfig>;
   getMerchantAccount(merchant: PublicKey): Promise<MerchantAccount | null>;
   confirmPurchase(signature: string, order: PendingOrder): Promise<PurchaseState>;
+  findPendingOrderReference(signature: string, orders: PendingOrder[]): Promise<string | null>;
 }
 
 export class MockChainReader implements ChainReader {
@@ -27,6 +28,7 @@ export class MockChainReader implements ChainReader {
   async confirmPurchase(_signature: string, order: PendingOrder): Promise<PurchaseState> {
     return { purchaseId: order.purchaseId, signature: _signature, customer: order.customer, merchant: order.merchant, originalAmount: order.amount, outstandingDebt: order.amount, amountRepaid: "0", dueAt: String(order.createdAt + 30 * 24 * 60 * 60), status: "Outstanding" };
   }
+  async findPendingOrderReference(_signature: string, orders: PendingOrder[]) { return orders[0]?.reference ?? null; }
 }
 
 export class RealChainReader implements ChainReader {
@@ -36,10 +38,21 @@ export class RealChainReader implements ChainReader {
   async getPoolConfig(): Promise<PoolConfig> { throw new Error("Real chain reader requires the published program IDL"); }
   async getMerchantAccount(_merchant: PublicKey): Promise<MerchantAccount | null> { throw new Error("Real chain reader requires the published program IDL"); }
   async confirmPurchase(signature: string, order: PendingOrder): Promise<PurchaseState> {
+    const transaction = await this.getValidTransaction(signature);
+    const accountKeys = transaction.transaction.message.accountKeys.map((account) => account.pubkey.toBase58());
+    if (!accountKeys.includes(order.reference)) throw new Error("Transaction does not contain the order reference");
+    throw new Error("Real purchase record decoding requires the published program IDL");
+  }
+  async findPendingOrderReference(signature: string, orders: PendingOrder[]) {
+    const transaction = await this.getValidTransaction(signature);
+    const accountKeys = transaction.transaction.message.accountKeys.map((account) => account.pubkey.toBase58());
+    return orders.find((order) => accountKeys.includes(order.reference))?.reference ?? null;
+  }
+  private async getValidTransaction(signature: string) {
     const transaction = await this.connection.getParsedTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
     if (!transaction || transaction.meta?.err) throw new Error("Transaction failed or was not found");
     const hasProgramInstruction = transaction.transaction.message.instructions.some((instruction) => "programId" in instruction && instruction.programId.equals(this.programId));
     if (!hasProgramInstruction) throw new Error("Transaction does not call the BNPL program");
-    throw new Error("Real purchase record decoding requires the published program IDL");
+    return transaction;
   }
 }
