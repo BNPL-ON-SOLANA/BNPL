@@ -12,7 +12,18 @@ export interface PurchaseState {
   status: "Outstanding" | "Repaid";
 }
 
+export interface PendingOrder {
+  reference: string;
+  purchaseId: string;
+  amount: string;
+  merchant: string;
+  customer: string;
+  createdAt: number;
+}
+
 export interface PurchaseStore {
+  savePendingOrder(order: PendingOrder): void;
+  getPendingOrder(reference: string): PendingOrder | null;
   hasPurchase(purchaseId: string): boolean;
   savePurchase(purchase: PurchaseState): void;
   listPurchases(customer: string): PurchaseState[];
@@ -34,7 +45,25 @@ export class SqlitePurchaseStore implements PurchaseStore {
       amount_repaid TEXT NOT NULL,
       due_at TEXT NOT NULL,
       status TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS pending_orders (
+      reference TEXT PRIMARY KEY,
+      purchase_id TEXT NOT NULL UNIQUE,
+      amount TEXT NOT NULL,
+      merchant TEXT NOT NULL,
+      customer TEXT NOT NULL,
+      created_at INTEGER NOT NULL
     )`);
+  }
+
+  savePendingOrder(order: PendingOrder) {
+    this.db.prepare(`INSERT INTO pending_orders
+      (reference, purchase_id, amount, merchant, customer, created_at)
+      VALUES (@reference, @purchaseId, @amount, @merchant, @customer, @createdAt)`).run(order);
+  }
+
+  getPendingOrder(reference: string) {
+    return this.db.prepare("SELECT reference, purchase_id as purchaseId, amount, merchant, customer, created_at as createdAt FROM pending_orders WHERE reference = ?").get(reference) as PendingOrder | null;
   }
 
   hasPurchase(purchaseId: string) {

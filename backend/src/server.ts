@@ -1,15 +1,17 @@
 import express from "express";
 import { ApiError } from "./errors/api-error.js";
 import { healthRouter } from "./routes/health.js";
-import { payRouter } from "./routes/pay.js";
+import { createPayRouter } from "./routes/pay.js";
 import { createPurchaseRouter } from "./routes/purchases.js";
 import { SqlitePurchaseStore, type PurchaseStore } from "./services/purchase-store.js";
+import { MockChainReader } from "./chain/reader.js";
+import { MerchantService } from "./services/merchant-service.js";
 
-export function createApp(store: PurchaseStore = new SqlitePurchaseStore(":memory:")) {
+export function createApp(store: PurchaseStore = new SqlitePurchaseStore(":memory:"), chainReader = new MockChainReader()) {
   const app = express();
   app.use(express.json());
   app.use(healthRouter);
-  app.use(payRouter);
+  app.use(createPayRouter(new MerchantService(), chainReader, store));
   app.use(createPurchaseRouter(store));
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
     if (error instanceof ApiError) {

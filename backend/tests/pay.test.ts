@@ -13,24 +13,16 @@ describe("Solana Pay request", () => {
   });
 
   it("returns an unsigned base64 transaction", async () => {
-    const response = await request(createApp()).post("/pay/demo-merchant").send({
-      account,
-      amount: 250,
-      reference: account,
-    });
+    const response = await request(createApp()).post("/pay/demo-merchant").query({ amount: 250, reference: "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ" }).send({ account });
     expect(response.status).toBe(200);
     expect(response.body.transaction).toMatch(/^[A-Za-z0-9+/]+=*$/);
     expect(response.body.message).toContain("sign");
   });
 
   it("returns safe errors for invalid input", async () => {
-    const response = await request(createApp()).post("/pay/demo-merchant").send({
-      account: "not a key",
-      amount: 0,
-      reference: account,
-    });
+    const response = await request(createApp()).post("/pay/demo-merchant").query({ amount: 10, reference: "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ" }).send({ account: "not a key" });
     expect(response.status).toBe(400);
-    expect(response.body.error.code).toBe("INVALID_REQUEST");
+    expect(response.body.error.code).toBe("INVALID_PUBLIC_KEY");
     expect(JSON.stringify(response.body)).not.toContain("stack");
   });
 
@@ -41,14 +33,14 @@ describe("Solana Pay request", () => {
   });
 
   it.each([0, -1, 1_000_000_001])("rejects amount %s", async (amount) => {
-    const response = await request(createApp()).post("/pay/demo-merchant").send({ account, amount, reference: account });
+    const response = await request(createApp()).post("/pay/demo-merchant").query({ amount, reference: "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ" }).send({ account });
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe("INVALID_REQUEST");
   });
 
   it("never returns a private key or a backend signature", async () => {
     const backendSignature = "c".repeat(88);
-    const response = await request(createApp()).post("/pay/demo-merchant").send({ account, amount: 10, reference: account });
+    const response = await request(createApp()).post("/pay/demo-merchant").query({ amount: 10, reference: "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ" }).send({ account });
     const body = JSON.stringify(response.body);
     expect(body).not.toContain("privateKey");
     expect(body).not.toContain(backendSignature);
