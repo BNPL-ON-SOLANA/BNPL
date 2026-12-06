@@ -5,6 +5,9 @@ package_manager = "npm"
 resolution = true
 skip-lint = false
 
+[programs.devnet]
+bnpl_program = "4qB9RLbe3d6saGr3d551xPUmQCVPq5G2Gi9a7txrcjeM"
+
 [programs.localnet]
 bnpl_program = "24zKj7k1WfNPZRTYWLXcbjegLXKauTgyw8cVBBLmNct2"
 
