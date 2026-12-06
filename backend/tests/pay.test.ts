@@ -1,0 +1,42 @@
+import { PublicKey } from "@solana/web3.js";
+import request from "supertest";
+import { describe, expect, it } from "vitest";
+import { createApp } from "../src/server.js";
+
+const account = new PublicKey("11111111111111111111111111111111").toBase58();
+
+describe("Solana Pay request", () => {
+  it("returns merchant label and icon", async () => {
+    const response = await request(createApp()).get("/pay/demo-merchant");
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ label: "Demo BNPL Merchant" });
+  });
+
+  it("returns an unsigned base64 transaction", async () => {
+    const response = await request(createApp()).post("/pay/demo-merchant").send({
+      account,
+      amount: 250,
+      reference: account,
+    });
+    expect(response.status).toBe(200);
+    expect(response.body.transaction).toMatch(/^[A-Za-z0-9+/]+=*$/);
+    expect(response.body.message).toContain("sign");
+  });
+
+  it("returns safe errors for invalid input", async () => {
+    const response = await request(createApp()).post("/pay/demo-merchant").send({
+      account: "not a key",
+      amount: 0,
+      reference: account,
+    });
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("INVALID_REQUEST");
+    expect(JSON.stringify(response.body)).not.toContain("stack");
+  });
+
+  it("rejects an unknown merchant", async () => {
+    const response = await request(createApp()).get("/pay/unknown");
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe("MERCHANT_NOT_REGISTERED");
+  });
+});
