@@ -39,4 +39,19 @@ describe("Solana Pay request", () => {
     expect(response.status).toBe(404);
     expect(response.body.error.code).toBe("MERCHANT_NOT_REGISTERED");
   });
+
+  it.each([0, -1, 1_000_000_001])("rejects amount %s", async (amount) => {
+    const response = await request(createApp()).post("/pay/demo-merchant").send({ account, amount, reference: account });
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("INVALID_REQUEST");
+  });
+
+  it("never returns a private key or a backend signature", async () => {
+    const backendSignature = "c".repeat(88);
+    const response = await request(createApp()).post("/pay/demo-merchant").send({ account, amount: 10, reference: account });
+    const body = JSON.stringify(response.body);
+    expect(body).not.toContain("privateKey");
+    expect(body).not.toContain(backendSignature);
+    expect(response.body.transaction).toBeTypeOf("string");
+  });
 });
