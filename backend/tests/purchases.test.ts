@@ -14,7 +14,7 @@ describe("purchase tracking", () => {
     expect(confirmed.status).toBe(201);
     const credit = await request(app).get(`/customers/${wallet}/credit`);
     const history = await request(app).get(`/customers/${wallet}/purchases`);
-    expect(credit.body.usedCredit).toBe("50");
+    expect(credit.body.usedCredit).toBe("0");
     expect(history.body.purchases[0].status).toBe("Outstanding");
   });
 

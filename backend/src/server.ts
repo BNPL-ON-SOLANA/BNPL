@@ -5,9 +5,10 @@ import { createPayRouter } from "./routes/pay.js";
 import { createPurchaseRouter } from "./routes/purchases.js";
 import { SqlitePurchaseStore, type PurchaseStore } from "./services/purchase-store.js";
 import { MockChainReader } from "./chain/reader.js";
+import type { ChainReader } from "./chain/reader.js";
 import { MerchantService } from "./services/merchant-service.js";
 
-export function createApp(store: PurchaseStore = new SqlitePurchaseStore(":memory:"), chainReader = new MockChainReader()) {
+export function createApp(store: PurchaseStore = new SqlitePurchaseStore(":memory:"), chainReader: ChainReader = new MockChainReader()) {
   const app = express();
   app.use(express.json());
   app.use(healthRouter);

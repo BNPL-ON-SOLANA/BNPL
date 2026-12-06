@@ -27,7 +27,6 @@ export interface PurchaseStore {
   hasPurchase(purchaseId: string): boolean;
   savePurchase(purchase: PurchaseState): void;
   listPurchases(customer: string): PurchaseState[];
-  getCredit(customer: string): { creditLimit: string; usedCredit: string };
 }
 
 export class SqlitePurchaseStore implements PurchaseStore {
@@ -80,9 +79,4 @@ export class SqlitePurchaseStore implements PurchaseStore {
     return this.db.prepare("SELECT purchase_id as purchaseId, signature, customer, merchant, original_amount as originalAmount, outstanding_debt as outstandingDebt, amount_repaid as amountRepaid, due_at as dueAt, status FROM purchases WHERE customer = ? ORDER BY due_at DESC").all(customer) as PurchaseState[];
   }
 
-  getCredit(customer: string) {
-    const rows = this.listPurchases(customer);
-    const usedCredit = rows.reduce((sum, row) => sum + BigInt(row.outstandingDebt), 0n);
-    return { creditLimit: "1000", usedCredit: usedCredit.toString() };
-  }
 }

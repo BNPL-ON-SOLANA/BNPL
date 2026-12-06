@@ -11,7 +11,6 @@ export async function advisoryCreditCheck(reader: ChainReader, customer: PublicK
   if (!account) return { allowed: false, reason: "NO_ACCOUNT" };
   const nextUsed = account.used_credit + amount;
   if (nextUsed < account.used_credit || nextUsed > account.credit_limit) return { allowed: false, reason: "OVER_LIMIT" };
-  const pool = await reader.getPoolConfig();
-  if (BigInt(pool.vault) < amount) return { allowed: false, reason: "VAULT_LOW" };
+  if (await reader.getVaultBalance() < amount) return { allowed: false, reason: "VAULT_LOW" };
   return { allowed: true, reason: null };
 }

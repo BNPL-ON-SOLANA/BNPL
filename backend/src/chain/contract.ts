@@ -21,6 +21,7 @@ export type PurchaseStatus = "Outstanding" | "Repaid";
 export interface PoolConfig {
   admin: string;
   vault: string;
+  repayment_period_seconds: bigint;
 }
 
 export interface CustomerCreditAccount {
