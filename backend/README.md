@@ -65,3 +65,11 @@ Run `npm install`.
 Run `npm run build`.
 
 Run `npm test`.
+
+## Not done yet
+
+The instruction builders are placeholders until the real IDL is published.
+
+The blockhash is fake in mock mode.
+
+The real chain reader depends on the published IDL.

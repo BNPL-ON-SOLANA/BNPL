@@ -7,6 +7,6 @@ import { MockChainReader, RealChainReader } from "./chain/reader.js";
 const env = loadEnv();
 const programId = new PublicKey(env.PROGRAM_ID);
 const reader = env.CHAIN_MODE === "real" ? new RealChainReader(new Connection(env.RPC_URL), programId) : new MockChainReader();
-createApp(new SqlitePurchaseStore(process.env.DB_PATH ?? "purchases.sqlite"), reader).listen(env.PORT, () => {
+createApp(new SqlitePurchaseStore(process.env.DB_PATH ?? "purchases.sqlite"), reader, new PublicKey(env.SETTLEMENT_MINT)).listen(env.PORT, () => {
   console.log(`Backend listening on port ${env.PORT}`);
 });

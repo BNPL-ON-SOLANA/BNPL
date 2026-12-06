@@ -4,7 +4,7 @@ import { z } from "zod";
 import { ApiError } from "../errors/api-error.js";
 import { advisoryCreditCheck } from "../services/credit-check.js";
 import { MerchantService } from "../services/merchant-service.js";
-import { buildAuthorizePurchase } from "../chain/builders.js";
+import { buildAuthorizePurchase, deriveMerchantTokenAccount, validateMerchantTokenAccount } from "../chain/builders.js";
 import type { ChainReader } from "../chain/reader.js";
 import type { PurchaseStore } from "../services/purchase-store.js";
 
@@ -23,7 +23,7 @@ function parsePublicKey(value: string, field: string): PublicKey {
   }
 }
 
-export function createPayRouter(merchantService: MerchantService, chainReader: ChainReader, store: PurchaseStore) {
+export function createPayRouter(merchantService: MerchantService, chainReader: ChainReader, store: PurchaseStore, settlementMint: PublicKey) {
   const payRouter = Router();
   function getMerchant(merchantId: string) {
     const merchant = merchantService.findById(merchantId);
@@ -57,6 +57,10 @@ payRouter.post("/pay/:merchantId", async (request, response, next) => {
     const decision = await advisoryCreditCheck(chainReader, customer, merchant.wallet, BigInt(parsedQuery.data.amount));
     if (!decision.allowed) {
       throw new ApiError(422, decision.reason, `Advisory credit check refused: ${decision.reason}`);
+    }
+    const merchantTokenAccount = deriveMerchantTokenAccount(merchant.wallet, settlementMint);
+    if (!validateMerchantTokenAccount(merchantTokenAccount, merchant.wallet, settlementMint)) {
+      throw new ApiError(500, "INVALID_MERCHANT_TOKEN_ACCOUNT", "Merchant token account does not match settlement mint");
     }
     const built = buildAuthorizePurchase(customer, BigInt(parsedQuery.data.amount));
     built.transaction.instructions[0].keys.push({ pubkey: reference, isSigner: false, isWritable: false });

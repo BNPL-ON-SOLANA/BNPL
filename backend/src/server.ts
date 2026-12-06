@@ -1,4 +1,6 @@
 import express from "express";
+import cors from "cors";
+import { PublicKey } from "@solana/web3.js";
 import { ApiError } from "./errors/api-error.js";
 import { healthRouter } from "./routes/health.js";
 import { createPayRouter } from "./routes/pay.js";
@@ -8,13 +10,18 @@ import { MockChainReader } from "./chain/reader.js";
 import type { ChainReader } from "./chain/reader.js";
 import { MerchantService } from "./services/merchant-service.js";
 
-export function createApp(store: PurchaseStore = new SqlitePurchaseStore(":memory:"), chainReader: ChainReader = new MockChainReader()) {
+export function createApp(store: PurchaseStore = new SqlitePurchaseStore(":memory:"), chainReader: ChainReader = new MockChainReader(), settlementMint = new PublicKey("11111111111111111111111111111111")) {
   const app = express();
+  app.use(cors());
   app.use(express.json());
   app.use(healthRouter);
-  app.use(createPayRouter(new MerchantService(), chainReader, store));
+  app.use(createPayRouter(new MerchantService(), chainReader, store, settlementMint));
   app.use(createPurchaseRouter(store, chainReader));
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
+    if (typeof error === "object" && error !== null && "type" in error && error.type === "entity.parse.failed") {
+      response.status(400).json({ error: { code: "MALFORMED_JSON", message: "Request body is not valid JSON" } });
+      return;
+    }
     if (error instanceof ApiError) {
       response.status(error.statusCode).json({ error: { code: error.code, message: error.message } });
       return;
