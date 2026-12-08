@@ -1,7 +1,7 @@
 import { PublicKey } from "@solana/web3.js";
 import { describe, expect, it, vi } from "vitest";
 import { RealChainReader } from "../src/chain/reader.js";
-import { ChainError } from "../src/errors/chain-error.js";
+import { ApiError } from "../src/errors/api-error.js";
 import type { PendingOrder } from "../src/services/purchase-store.js";
 
 const customer = new PublicKey("11111111111111111111111111111111");
@@ -18,7 +18,7 @@ function transaction(keys = [customer, reference], instructionProgram = program,
 }
 
 async function errorCode(action: () => Promise<unknown>) {
-  try { await action(); throw new Error("expected failure"); } catch (error) { expect(error).toBeInstanceOf(ChainError); return (error as ChainError).code; }
+  try { await action(); throw new Error("expected failure"); } catch (error) { expect(error).toBeInstanceOf(ApiError); return (error as ApiError).code; }
 }
 
 describe("real chain reader errors", () => {

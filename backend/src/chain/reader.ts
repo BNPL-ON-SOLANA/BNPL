@@ -1,7 +1,7 @@
 import { Connection, PublicKey } from "@solana/web3.js";
 import type { CustomerCreditAccount, MerchantAccount, PoolConfig } from "./contract.js";
 import type { PendingOrder, PurchaseState } from "../services/purchase-store.js";
-import { ChainError } from "../errors/chain-error.js";
+import { ApiError } from "../errors/api-error.js";
 
 export interface ChainReader {
   getVaultBalance(): Promise<bigint>;
@@ -40,23 +40,23 @@ export class MockChainReader implements ChainReader {
 
 export class RealChainReader implements ChainReader {
   constructor(private readonly connection: Connection, private readonly programId: PublicKey, private readonly poolAddress: PublicKey) {}
-  async getVaultBalance(): Promise<bigint> { throw new ChainError(501, "IDL_NOT_READY", "Real vault balance decoding requires the published program IDL"); }
-  async getCreditAccount(_customer: PublicKey): Promise<CustomerCreditAccount | null> { throw new ChainError(501, "IDL_NOT_READY", "Real credit decoding requires the published program IDL"); }
-  async getPoolConfig(): Promise<PoolConfig> { throw new ChainError(501, "IDL_NOT_READY", "Real pool decoding requires the published program IDL"); }
-  async getMerchantAccount(_merchant: PublicKey): Promise<MerchantAccount | null> { throw new ChainError(501, "IDL_NOT_READY", "Real merchant decoding requires the published program IDL"); }
+  async getVaultBalance(): Promise<bigint> { throw new ApiError(501, "IDL_NOT_READY", "Real vault balance decoding requires the published program IDL"); }
+  async getCreditAccount(_customer: PublicKey): Promise<CustomerCreditAccount | null> { throw new ApiError(501, "IDL_NOT_READY", "Real credit decoding requires the published program IDL"); }
+  async getPoolConfig(): Promise<PoolConfig> { throw new ApiError(501, "IDL_NOT_READY", "Real pool decoding requires the published program IDL"); }
+  async getMerchantAccount(_merchant: PublicKey): Promise<MerchantAccount | null> { throw new ApiError(501, "IDL_NOT_READY", "Real merchant decoding requires the published program IDL"); }
   async confirmPurchase(signature: string, order: PendingOrder): Promise<PurchaseState> {
     const transaction = await this.getValidTransaction(signature);
     const accountKeys = transaction.transaction.message.accountKeys.map((account) => account.pubkey.toBase58());
-    if (!accountKeys.includes(order.reference)) throw new ChainError(422, "REFERENCE_MISSING", "Transaction does not contain the order reference");
-    if (accountKeys[0] !== order.customer) throw new ChainError(422, "SIGNER_MISMATCH", "Transaction fee payer does not match the customer");
-    throw new ChainError(501, "IDL_NOT_READY", "Real purchase record decoding requires the published program IDL");
+    if (!accountKeys.includes(order.reference)) throw new ApiError(422, "REFERENCE_MISSING", "Transaction does not contain the order reference");
+    if (accountKeys[0] !== order.customer) throw new ApiError(422, "SIGNER_MISMATCH", "Transaction fee payer does not match the customer");
+    throw new ApiError(501, "IDL_NOT_READY", "Real purchase record decoding requires the published program IDL");
   }
   async findPendingOrderReference(signature: string, orders: PendingOrder[]) {
     const transaction = await this.getValidTransaction(signature);
     const accountKeys = transaction.transaction.message.accountKeys.map((account) => account.pubkey.toBase58());
     const order = orders.find((candidate) => accountKeys.includes(candidate.reference));
-    if (!order) throw new ChainError(422, "REFERENCE_MISSING", "Transaction does not contain a pending order reference");
-    if (accountKeys[0] !== order.customer) throw new ChainError(422, "SIGNER_MISMATCH", "Transaction fee payer does not match the customer");
+    if (!order) throw new ApiError(422, "REFERENCE_MISSING", "Transaction does not contain a pending order reference");
+    if (accountKeys[0] !== order.customer) throw new ApiError(422, "SIGNER_MISMATCH", "Transaction fee payer does not match the customer");
     return order.reference;
   }
   private async getValidTransaction(signature: string) {
@@ -64,12 +64,12 @@ export class RealChainReader implements ChainReader {
     try {
       transaction = await this.connection.getParsedTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
     } catch {
-      throw new ChainError(502, "RPC_ERROR", "Unable to fetch transaction from RPC");
+      throw new ApiError(502, "RPC_ERROR", "Unable to fetch transaction from RPC");
     }
-    if (!transaction) throw new ChainError(404, "TX_NOT_FOUND", "Transaction was not found");
-    if (transaction.meta?.err) throw new ChainError(422, "TX_FAILED", "Transaction failed on chain");
+    if (!transaction) throw new ApiError(404, "TX_NOT_FOUND", "Transaction was not found");
+    if (transaction.meta?.err) throw new ApiError(422, "TX_FAILED", "Transaction failed on chain");
     const hasProgramInstruction = transaction.transaction.message.instructions.some((instruction) => "programId" in instruction && instruction.programId.equals(this.programId));
-    if (!hasProgramInstruction) throw new ChainError(422, "WRONG_PROGRAM", "Transaction does not call the BNPL program");
+    if (!hasProgramInstruction) throw new ApiError(422, "WRONG_PROGRAM", "Transaction does not call the BNPL program");
     return transaction;
   }
 }
