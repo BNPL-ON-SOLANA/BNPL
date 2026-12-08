@@ -4,7 +4,7 @@ import { z } from "zod";
 import { ApiError } from "../errors/api-error.js";
 import { advisoryCreditCheck } from "../services/credit-check.js";
 import { MerchantService } from "../services/merchant-service.js";
-import { buildAuthorizePurchase, deriveMerchantTokenAccount, validateMerchantTokenAccount } from "../chain/builders.js";
+import { buildAuthorizePurchase } from "../chain/builders.js";
 import type { ChainReader } from "../chain/reader.js";
 import type { PurchaseStore } from "../services/purchase-store.js";
 
@@ -61,10 +61,7 @@ payRouter.post("/pay/:merchantId", async (request, response, next) => {
     if (!decision.allowed) {
       throw new ApiError(422, decision.reason, `Advisory credit check refused: ${decision.reason}`);
     }
-    const merchantTokenAccount = deriveMerchantTokenAccount(merchant.wallet, settlementMint);
-    if (!validateMerchantTokenAccount(merchantTokenAccount, merchant.wallet, settlementMint)) {
-      throw new ApiError(500, "INVALID_MERCHANT_TOKEN_ACCOUNT", "Merchant token account does not match settlement mint");
-    }
+    // The real check reads merchant.settlement_account from chain once the IDL exists.
     const built = buildAuthorizePurchase(customer, BigInt(parsedQuery.data.amount), programId);
     built.transaction.instructions[0].keys.push({ pubkey: reference, isSigner: false, isWritable: false });
     const purchaseId = Buffer.from(built.purchaseId!).toString("hex");

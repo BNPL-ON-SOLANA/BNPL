@@ -35,15 +35,13 @@ export function createPurchaseRouter(store: PurchaseStore, reader: ChainReader, 
       response.status(201).json({ status: "confirmed", purchaseId: purchase.purchaseId });
     } catch (error) { next(error); }
   });
-  router.get("/customers/:wallet/credit", (request, response, next) => {
-    void (async () => {
-      try {
-        const customer = wallet(request.params.wallet, "wallet");
-        const account = await reader.getCreditAccount(new PublicKey(customer));
-        if (!account) throw new ApiError(404, "NO_ACCOUNT", "Customer credit account does not exist");
-        response.json({ creditLimit: account.credit_limit.toString(), usedCredit: account.used_credit.toString() });
-      } catch (error) { next(error); }
-    })();
+  router.get("/customers/:wallet/credit", async (request, response, next) => {
+    try {
+      const customer = wallet(request.params.wallet, "wallet");
+      const account = await reader.getCreditAccount(new PublicKey(customer));
+      if (!account) throw new ApiError(404, "NO_ACCOUNT", "Customer credit account does not exist");
+      response.json({ creditLimit: account.credit_limit.toString(), usedCredit: account.used_credit.toString() });
+    } catch (error) { next(error); }
   });
   router.get("/customers/:wallet/purchases", (request, response, next) => {
     try { const customer = wallet(request.params.wallet, "wallet"); response.json({ purchases: store.listPurchases(customer) }); } catch (error) { next(error); }

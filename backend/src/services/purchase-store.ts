@@ -55,7 +55,8 @@ export class SqlitePurchaseStore implements PurchaseStore {
       merchant TEXT NOT NULL,
       customer TEXT NOT NULL,
       created_at INTEGER NOT NULL
-    )`);
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS purchases_signature_unique ON purchases(signature)`);
   }
 
   savePendingOrder(order: PendingOrder) {
