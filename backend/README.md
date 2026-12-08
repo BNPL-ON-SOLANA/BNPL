@@ -48,9 +48,11 @@ The credit check is advisory only. The on chain program is final.
 
 The required names are `RPC_URL`, `PROGRAM_ID`, `POOL_ADDRESS`, `SETTLEMENT_MINT`, and `CHAIN_MODE`.
 
-The optional names are `PORT`, `DB_PATH`, and `PENDING_ORDER_TTL_SECONDS`.
+The optional names are `PORT`, `DB_PATH`, `PENDING_ORDER_TTL_SECONDS`, and `PENDING_ORDER_GRACE_SECONDS`.
 
 The pending order TTL defaults to 900 seconds.
+
+The pending order grace period defaults to 3600 seconds.
 
 Mock mode uses fake chain responses and supports unsigned placeholder transactions.
 
@@ -71,6 +73,20 @@ Run `npm install`.
 Run `npm run build`.
 
 Run `npm test`.
+
+The API uses these error codes for common review cases.
+
+`ORDER_EXPIRED` means the pending order passed its TTL.
+
+`ORDER_NOT_FOUND` means no live pending order exists.
+
+`DUPLICATE_SIGNATURE` means the transaction signature was already used.
+
+`REFERENCE_REQUIRED` means real confirmation needs a reference.
+
+`TX_BUILDER_NOT_READY` means real transaction builders need the program IDL.
+
+`IDL_NOT_READY` means a real chain read needs the program IDL.
 
 On machines that cannot download Node headers, set `npm_config_nodedir` to the local Node install before running npm install or npm ci.
 
