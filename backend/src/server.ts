@@ -9,6 +9,7 @@ import { SqlitePurchaseStore, type PurchaseStore } from "./services/purchase-sto
 import { MockChainReader } from "./chain/reader.js";
 import type { ChainReader } from "./chain/reader.js";
 import { MerchantService } from "./services/merchant-service.js";
+import { ChainError } from "./errors/chain-error.js";
 
 export type ChainMode = "mock" | "real";
 
@@ -26,6 +27,10 @@ export function createApp(store: PurchaseStore | undefined = undefined, chainRea
       return;
     }
     if (error instanceof ApiError) {
+      response.status(error.statusCode).json({ error: { code: error.code, message: error.message } });
+      return;
+    }
+    if (error instanceof ChainError) {
       response.status(error.statusCode).json({ error: { code: error.code, message: error.message } });
       return;
     }
