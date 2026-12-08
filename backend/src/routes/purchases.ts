@@ -4,6 +4,7 @@ import { z } from "zod";
 import { ApiError } from "../errors/api-error.js";
 import type { PurchaseStore } from "../services/purchase-store.js";
 import type { ChainReader } from "../chain/reader.js";
+import type { ChainMode } from "../server.js";
 
 const confirmSchema = z.object({
   signature: z.string().min(1),
@@ -14,12 +15,13 @@ function wallet(value: string, field: string) {
   try { return new PublicKey(value).toBase58(); } catch { throw new ApiError(400, "INVALID_PUBLIC_KEY", `${field} is not a valid Solana public key`); }
 }
 
-export function createPurchaseRouter(store: PurchaseStore, reader: ChainReader) {
+export function createPurchaseRouter(store: PurchaseStore, reader: ChainReader, chainMode: ChainMode = "mock") {
   const router = Router();
   router.post("/purchases/confirm", async (request, response, next) => {
     try {
       const parsed = confirmSchema.safeParse(request.body);
       if (!parsed.success) throw new ApiError(400, "INVALID_REQUEST", "signature and optional reference are required");
+      if (chainMode === "real" && !parsed.data.reference) throw new ApiError(400, "REFERENCE_REQUIRED", "reference is required in real mode");
       const candidates = parsed.data.reference ? [store.getPendingOrder(wallet(parsed.data.reference, "reference"))].filter((order): order is NonNullable<typeof order> => order !== null) : store.listPendingOrders();
       const resolvedReference = await reader.findPendingOrderReference(parsed.data.signature, candidates);
       const order = resolvedReference ? store.getPendingOrder(resolvedReference) : null;

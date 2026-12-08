@@ -34,4 +34,11 @@ describe("purchase tracking", () => {
     const confirmed = await request(app).post("/purchases/confirm").send({ signature: "d".repeat(64) });
     expect(confirmed.status).toBe(201);
   });
+
+  it("requires a reference in real mode", async () => {
+    const app = createApp(undefined, undefined, undefined, "real");
+    const response = await request(app).post("/purchases/confirm").send({ signature: "d".repeat(64) });
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("REFERENCE_REQUIRED");
+  });
 });
