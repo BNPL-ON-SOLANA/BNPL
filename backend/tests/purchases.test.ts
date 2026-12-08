@@ -12,7 +12,7 @@ const reference = "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ";
 describe("purchase tracking", () => {
   it("confirms a mock signature and returns customer history", async () => {
     const store = new SqlitePurchaseStore(":memory:");
-    const app = createApp(store);
+    const app = createApp({ store });
     await request(app).post("/pay/demo-merchant").query({ amount: 50, reference }).send({ account: wallet });
     const confirmed = await request(app).post("/purchases/confirm").send({ signature: "a".repeat(64), reference });
     expect(confirmed.status).toBe(201);
@@ -43,7 +43,7 @@ describe("purchase tracking", () => {
   });
 
   it("requires a reference in real mode", async () => {
-    const app = createApp(undefined, undefined, undefined, "real");
+    const app = createApp({ chainMode: "real" });
     const response = await request(app).post("/purchases/confirm").send({ signature: "d".repeat(64) });
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe("REFERENCE_REQUIRED");
@@ -54,7 +54,7 @@ describe("purchase tracking", () => {
     const store = new SqlitePurchaseStore(":memory:", 10);
     const reader = new MockChainReader();
     const readerSpy = vi.spyOn(reader, "findPendingOrderReference");
-    const app = createApp(store, reader, undefined, "mock", () => now, 10);
+    const app = createApp({ store, chainReader: reader, clock: () => now, pendingOrderTtlSeconds: 10 });
     await request(app).post("/pay/demo-merchant").query({ amount: 50, reference }).send({ account: wallet });
     now = 111;
     const expired = await request(app).post("/purchases/confirm").send({ signature: "e".repeat(64), reference });
@@ -70,7 +70,7 @@ describe("purchase tracking", () => {
   it("returns 404 for an unknown reference without calling the reader", async () => {
     const reader = new MockChainReader();
     const readerSpy = vi.spyOn(reader, "findPendingOrderReference");
-    const app = createApp(undefined, reader);
+    const app = createApp({ chainReader: reader });
     const response = await request(app).post("/purchases/confirm").send({ signature: "f".repeat(64), reference });
     expect(response.status).toBe(404);
     expect(response.body.error.code).toBe("ORDER_NOT_FOUND");
@@ -80,7 +80,7 @@ describe("purchase tracking", () => {
   it("returns 404 without a reference when there are no live orders", async () => {
     const reader = new MockChainReader();
     const readerSpy = vi.spyOn(reader, "findPendingOrderReference");
-    const app = createApp(undefined, reader);
+    const app = createApp({ chainReader: reader });
     const response = await request(app).post("/purchases/confirm").send({ signature: "g".repeat(64) });
     expect(response.status).toBe(404);
     expect(response.body.error.code).toBe("ORDER_NOT_FOUND");

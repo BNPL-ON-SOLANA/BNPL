@@ -4,7 +4,9 @@ import { z } from "zod";
 import { ApiError } from "../errors/api-error.js";
 import type { PurchaseStore } from "../services/purchase-store.js";
 import type { ChainReader } from "../chain/reader.js";
-import type { ChainMode } from "../server.js";
+import { MockChainReader } from "../chain/reader.js";
+import type { BackendOptions, ChainMode } from "../config/options.js";
+import { SqlitePurchaseStore } from "../services/purchase-store.js";
 
 const confirmSchema = z.object({
   signature: z.string().min(1),
@@ -15,7 +17,11 @@ function wallet(value: string, field: string) {
   try { return new PublicKey(value).toBase58(); } catch { throw new ApiError(400, "INVALID_PUBLIC_KEY", `${field} is not a valid Solana public key`); }
 }
 
-export function createPurchaseRouter(store: PurchaseStore, reader: ChainReader, chainMode: ChainMode = "mock", clock: () => number = () => Math.floor(Date.now() / 1000)) {
+export function createPurchaseRouter(options: BackendOptions = {}) {
+  const store = options.store ?? new SqlitePurchaseStore(":memory:", options.pendingOrderTtlSeconds ?? 900, options.pendingOrderGraceSeconds ?? 3600);
+  const reader = options.chainReader ?? new MockChainReader();
+  const chainMode: ChainMode = options.chainMode ?? "mock";
+  const clock = options.clock ?? (() => Math.floor(Date.now() / 1000));
   const router = Router();
   router.post("/purchases/confirm", async (request, response, next) => {
     try {

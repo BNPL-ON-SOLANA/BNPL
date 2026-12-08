@@ -35,7 +35,7 @@ describe("Solana Pay request", () => {
   });
 
   it("does not build placeholder transactions in real mode", async () => {
-    const response = await request(createApp(undefined, undefined, undefined, "real")).post("/pay/demo-merchant").query({ amount: 10, reference: "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ" }).send({ account });
+    const response = await request(createApp({ chainMode: "real" })).post("/pay/demo-merchant").query({ amount: 10, reference: "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ" }).send({ account });
     expect(response.status).toBe(501);
     expect(response.body.error.code).toBe("TX_BUILDER_NOT_READY");
   });

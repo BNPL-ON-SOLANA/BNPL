@@ -6,7 +6,10 @@ import { advisoryCreditCheck } from "../services/credit-check.js";
 import { MerchantService } from "../services/merchant-service.js";
 import { buildAuthorizePurchase } from "../chain/builders.js";
 import type { ChainReader } from "../chain/reader.js";
+import { MockChainReader } from "../chain/reader.js";
 import type { PurchaseStore } from "../services/purchase-store.js";
+import type { BackendOptions } from "../config/options.js";
+import { SqlitePurchaseStore } from "../services/purchase-store.js";
 
 const bodySchema = z.object({ account: z.string().min(1) }).strict();
 const querySchema = z.object({
@@ -23,7 +26,14 @@ function parsePublicKey(value: string, field: string): PublicKey {
   }
 }
 
-export function createPayRouter(merchantService: MerchantService, chainReader: ChainReader, store: PurchaseStore, settlementMint: PublicKey, clock: () => number = () => Math.floor(Date.now() / 1000), chainMode: "mock" | "real" = "mock", programId = new PublicKey("11111111111111111111111111111111")) {
+export function createPayRouter(options: BackendOptions = {}) {
+  const merchantService = new MerchantService();
+  const chainReader = options.chainReader ?? new MockChainReader();
+  const store = options.store ?? new SqlitePurchaseStore(":memory:", options.pendingOrderTtlSeconds ?? 900, options.pendingOrderGraceSeconds ?? 3600);
+  const settlementMint = options.settlementMint ?? new PublicKey("11111111111111111111111111111111");
+  const clock = options.clock ?? (() => Math.floor(Date.now() / 1000));
+  const chainMode = options.chainMode ?? "mock";
+  const programId = options.programId ?? new PublicKey("11111111111111111111111111111111");
   const payRouter = Router();
   function getMerchant(merchantId: string) {
     const merchant = merchantService.findById(merchantId);

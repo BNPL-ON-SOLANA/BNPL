@@ -8,18 +8,24 @@ import { createPurchaseRouter } from "./routes/purchases.js";
 import { SqlitePurchaseStore, type PurchaseStore } from "./services/purchase-store.js";
 import { MockChainReader } from "./chain/reader.js";
 import type { ChainReader } from "./chain/reader.js";
-import { MerchantService } from "./services/merchant-service.js";
+import type { BackendOptions } from "./config/options.js";
 
-export type ChainMode = "mock" | "real";
-
-export function createApp(store: PurchaseStore | undefined = undefined, chainReader: ChainReader = new MockChainReader(), settlementMint = new PublicKey("11111111111111111111111111111111"), chainMode: ChainMode = "mock", clock: () => number = () => Math.floor(Date.now() / 1000), pendingOrderTtlSeconds = 900, pendingOrderGraceSeconds = 3600, programId = new PublicKey("11111111111111111111111111111111")) {
-  const purchaseStore = store ?? new SqlitePurchaseStore(":memory:", pendingOrderTtlSeconds, pendingOrderGraceSeconds);
+export function createApp(options: BackendOptions = {}) {
+  const pendingOrderTtlSeconds = options.pendingOrderTtlSeconds ?? 900;
+  const pendingOrderGraceSeconds = options.pendingOrderGraceSeconds ?? 3600;
+  const purchaseStore = options.store ?? new SqlitePurchaseStore(":memory:", pendingOrderTtlSeconds, pendingOrderGraceSeconds);
+  const chainReader = options.chainReader ?? new MockChainReader();
+  const settlementMint = options.settlementMint ?? new PublicKey("11111111111111111111111111111111");
+  const chainMode = options.chainMode ?? "mock";
+  const clock = options.clock ?? (() => Math.floor(Date.now() / 1000));
+  const programId = options.programId ?? new PublicKey("11111111111111111111111111111111");
+  const resolvedOptions = { ...options, store: purchaseStore, chainReader, settlementMint, chainMode, clock, pendingOrderTtlSeconds, pendingOrderGraceSeconds, programId };
   const app = express();
   app.use(cors());
   app.use(express.json());
   app.use(healthRouter);
-  app.use(createPayRouter(new MerchantService(), chainReader, purchaseStore, settlementMint, clock, chainMode, programId));
-  app.use(createPurchaseRouter(purchaseStore, chainReader, chainMode, clock));
+  app.use(createPayRouter(resolvedOptions));
+  app.use(createPurchaseRouter(resolvedOptions));
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
     if (typeof error === "object" && error !== null && "type" in error && error.type === "entity.parse.failed") {
       response.status(400).json({ error: { code: "MALFORMED_JSON", message: "Request body is not valid JSON" } });
