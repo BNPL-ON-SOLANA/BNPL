@@ -48,7 +48,13 @@ The credit check is advisory only. The on chain program is final.
 
 The required names are `RPC_URL`, `PROGRAM_ID`, `POOL_ADDRESS`, `SETTLEMENT_MINT`, and `CHAIN_MODE`.
 
-The optional names are `PORT` and `DB_PATH`.
+The optional names are `PORT`, `DB_PATH`, and `PENDING_ORDER_TTL_SECONDS`.
+
+The pending order TTL defaults to 900 seconds.
+
+Mock mode uses fake chain responses and supports unsigned placeholder transactions.
+
+Real mode uses RPC for transaction checks. Payment transaction construction returns 501 until real builders exist.
 
 ## Mock scope
 
@@ -66,6 +72,8 @@ Run `npm run build`.
 
 Run `npm test`.
 
+On machines that cannot download Node headers, set `npm_config_nodedir` to the local Node install before running npm install or npm ci.
+
 ## Not done yet
 
 The instruction builders are placeholders until the real IDL is published.
@@ -73,3 +81,15 @@ The instruction builders are placeholders until the real IDL is published.
 The blockhash is fake in mock mode.
 
 The real chain reader depends on the published IDL.
+
+## Waiting on the program IDL
+
+Real transaction builders are waiting on the program IDL.
+
+Real credit and vault reads are waiting on the program IDL.
+
+Purchase record decoding is waiting on the program IDL.
+
+The merchant settlement account check is waiting on the program IDL.
+
+Amount and merchant matching during confirmation are waiting on the program IDL.
