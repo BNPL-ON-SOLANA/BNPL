@@ -12,13 +12,13 @@ import { MerchantService } from "./services/merchant-service.js";
 
 export type ChainMode = "mock" | "real";
 
-export function createApp(store: PurchaseStore | undefined = undefined, chainReader: ChainReader = new MockChainReader(), settlementMint = new PublicKey("11111111111111111111111111111111"), chainMode: ChainMode = "mock", clock: () => number = () => Math.floor(Date.now() / 1000), pendingOrderTtlSeconds = 900) {
+export function createApp(store: PurchaseStore | undefined = undefined, chainReader: ChainReader = new MockChainReader(), settlementMint = new PublicKey("11111111111111111111111111111111"), chainMode: ChainMode = "mock", clock: () => number = () => Math.floor(Date.now() / 1000), pendingOrderTtlSeconds = 900, programId = new PublicKey("11111111111111111111111111111111")) {
   const purchaseStore = store ?? new SqlitePurchaseStore(":memory:", pendingOrderTtlSeconds);
   const app = express();
   app.use(cors());
   app.use(express.json());
   app.use(healthRouter);
-  app.use(createPayRouter(new MerchantService(), chainReader, purchaseStore, settlementMint, clock));
+  app.use(createPayRouter(new MerchantService(), chainReader, purchaseStore, settlementMint, clock, chainMode, programId));
   app.use(createPurchaseRouter(purchaseStore, chainReader, chainMode, clock));
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
     if (typeof error === "object" && error !== null && "type" in error && error.type === "entity.parse.failed") {

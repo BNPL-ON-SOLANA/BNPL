@@ -32,7 +32,7 @@ export class MockChainReader implements ChainReader {
 }
 
 export class RealChainReader implements ChainReader {
-  constructor(private readonly connection: Connection, private readonly programId: PublicKey) {}
+  constructor(private readonly connection: Connection, private readonly programId: PublicKey, private readonly poolAddress: PublicKey) {}
   async getVaultBalance(): Promise<bigint> { throw new Error("Real vault balance decoding requires the published program IDL"); }
   async getCreditAccount(_customer: PublicKey): Promise<CustomerCreditAccount | null> { throw new Error("Real chain reader requires the published program IDL"); }
   async getPoolConfig(): Promise<PoolConfig> { throw new Error("Real chain reader requires the published program IDL"); }

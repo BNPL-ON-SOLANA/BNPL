@@ -7,6 +7,8 @@ const envSchema = z.object({
   SETTLEMENT_MINT: z.string().min(1),
   CHAIN_MODE: z.enum(["mock", "real"]),
   PORT: z.coerce.number().int().positive().default(3000),
+  DB_PATH: z.string().min(1).default("purchases.sqlite"),
+  PENDING_ORDER_TTL_SECONDS: z.coerce.number().int().positive().default(900),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

@@ -34,6 +34,12 @@ describe("Solana Pay request", () => {
     expect(response.body.error.code).toBe("MERCHANT_NOT_REGISTERED");
   });
 
+  it("does not build placeholder transactions in real mode", async () => {
+    const response = await request(createApp(undefined, undefined, undefined, "real")).post("/pay/demo-merchant").query({ amount: 10, reference: "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ" }).send({ account });
+    expect(response.status).toBe(501);
+    expect(response.body.error.code).toBe("TX_BUILDER_NOT_READY");
+  });
+
   it("rejects a reference that has no pending order", async () => {
     const response = await request(createApp()).post("/purchases/confirm").send({ signature: "a".repeat(64), reference: "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ" });
     expect(response.status).toBe(404);

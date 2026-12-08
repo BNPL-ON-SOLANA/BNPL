@@ -23,7 +23,7 @@ function parsePublicKey(value: string, field: string): PublicKey {
   }
 }
 
-export function createPayRouter(merchantService: MerchantService, chainReader: ChainReader, store: PurchaseStore, settlementMint: PublicKey, clock: () => number = () => Math.floor(Date.now() / 1000)) {
+export function createPayRouter(merchantService: MerchantService, chainReader: ChainReader, store: PurchaseStore, settlementMint: PublicKey, clock: () => number = () => Math.floor(Date.now() / 1000), chainMode: "mock" | "real" = "mock", programId = new PublicKey("11111111111111111111111111111111")) {
   const payRouter = Router();
   function getMerchant(merchantId: string) {
     const merchant = merchantService.findById(merchantId);
@@ -47,6 +47,7 @@ payRouter.post("/pay/:merchantId", async (request, response, next) => {
     const now = clock();
     store.deleteExpiredPendingOrders(now);
     const merchant = getMerchant(request.params.merchantId);
+    if (chainMode === "real") throw new ApiError(501, "TX_BUILDER_NOT_READY", "Real transaction builders are not ready until the program IDL is published");
     const parsedBody = bodySchema.safeParse(request.body);
     const parsedQuery = querySchema.safeParse(request.query);
     if (!parsedBody.success || !parsedQuery.success) {
@@ -64,7 +65,7 @@ payRouter.post("/pay/:merchantId", async (request, response, next) => {
     if (!validateMerchantTokenAccount(merchantTokenAccount, merchant.wallet, settlementMint)) {
       throw new ApiError(500, "INVALID_MERCHANT_TOKEN_ACCOUNT", "Merchant token account does not match settlement mint");
     }
-    const built = buildAuthorizePurchase(customer, BigInt(parsedQuery.data.amount));
+    const built = buildAuthorizePurchase(customer, BigInt(parsedQuery.data.amount), programId);
     built.transaction.instructions[0].keys.push({ pubkey: reference, isSigner: false, isWritable: false });
     const purchaseId = Buffer.from(built.purchaseId!).toString("hex");
     const createdAt = now;
