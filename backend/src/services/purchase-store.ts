@@ -35,7 +35,7 @@ export interface PurchaseStore {
 export class SqlitePurchaseStore implements PurchaseStore {
   private readonly db: Database.Database;
 
-  constructor(filename = "purchases.sqlite", private readonly pendingOrderTtlSeconds = 900) {
+  constructor(filename = "purchases.sqlite", private readonly pendingOrderTtlSeconds = 900, private readonly pendingOrderGraceSeconds = 3600) {
     this.db = new Database(filename);
     this.db.exec(`CREATE TABLE IF NOT EXISTS purchases (
       purchase_id TEXT PRIMARY KEY,
@@ -80,7 +80,7 @@ export class SqlitePurchaseStore implements PurchaseStore {
   }
 
   deleteExpiredPendingOrders(now: number) {
-    this.db.prepare("DELETE FROM pending_orders WHERE created_at < ?").run(now - this.pendingOrderTtlSeconds);
+    this.db.prepare("DELETE FROM pending_orders WHERE created_at < ?").run(now - this.pendingOrderTtlSeconds - this.pendingOrderGraceSeconds);
   }
 
   hasPurchase(purchaseId: string) {

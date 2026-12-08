@@ -24,10 +24,17 @@ export function createPurchaseRouter(store: PurchaseStore, reader: ChainReader, 
       if (chainMode === "real" && !parsed.data.reference) throw new ApiError(400, "REFERENCE_REQUIRED", "reference is required in real mode");
       const now = clock();
       const reference = parsed.data.reference ? wallet(parsed.data.reference, "reference") : null;
+      if (reference) {
+        const liveOrder = store.getPendingOrder(reference, now);
+        if (!liveOrder) {
+          if (store.isPendingOrderExpired(reference, now)) throw new ApiError(410, "ORDER_EXPIRED", "Pending order has expired");
+          throw new ApiError(404, "ORDER_NOT_FOUND", "No pending order exists for this reference");
+        }
+      }
       const candidates = reference ? [store.getPendingOrder(reference, now)].filter((order): order is NonNullable<typeof order> => order !== null) : store.listPendingOrders(now);
+      if (candidates.length === 0) throw new ApiError(404, "ORDER_NOT_FOUND", "No live pending orders exist");
       const resolvedReference = await reader.findPendingOrderReference(parsed.data.signature, candidates);
       const order = resolvedReference ? store.getPendingOrder(resolvedReference, now) : null;
-      if (!order && reference && store.isPendingOrderExpired(reference, now)) throw new ApiError(410, "ORDER_EXPIRED", "Pending order has expired");
       if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "No pending order exists for this reference");
       if (store.hasPurchase(order.purchaseId)) throw new ApiError(409, "DUPLICATE_PURCHASE_ID", "Purchase ID was already confirmed");
       const purchase = await reader.confirmPurchase(parsed.data.signature, order);

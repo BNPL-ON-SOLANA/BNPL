@@ -13,8 +13,8 @@ import { ChainError } from "./errors/chain-error.js";
 
 export type ChainMode = "mock" | "real";
 
-export function createApp(store: PurchaseStore | undefined = undefined, chainReader: ChainReader = new MockChainReader(), settlementMint = new PublicKey("11111111111111111111111111111111"), chainMode: ChainMode = "mock", clock: () => number = () => Math.floor(Date.now() / 1000), pendingOrderTtlSeconds = 900, programId = new PublicKey("11111111111111111111111111111111")) {
-  const purchaseStore = store ?? new SqlitePurchaseStore(":memory:", pendingOrderTtlSeconds);
+export function createApp(store: PurchaseStore | undefined = undefined, chainReader: ChainReader = new MockChainReader(), settlementMint = new PublicKey("11111111111111111111111111111111"), chainMode: ChainMode = "mock", clock: () => number = () => Math.floor(Date.now() / 1000), pendingOrderTtlSeconds = 900, pendingOrderGraceSeconds = 3600, programId = new PublicKey("11111111111111111111111111111111")) {
+  const purchaseStore = store ?? new SqlitePurchaseStore(":memory:", pendingOrderTtlSeconds, pendingOrderGraceSeconds);
   const app = express();
   app.use(cors());
   app.use(express.json());
