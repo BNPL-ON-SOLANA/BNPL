@@ -35,6 +35,10 @@ export function createApp(store: PurchaseStore | undefined = undefined, chainRea
       return;
     }
     if (typeof error === "object" && error !== null && "code" in error && String(error.code).startsWith("SQLITE_CONSTRAINT")) {
+      if (error instanceof Error && error.message.includes("purchases.signature")) {
+        response.status(409).json({ error: { code: "DUPLICATE_SIGNATURE", message: "This transaction signature was already used" } });
+        return;
+      }
       response.status(409).json({ error: { code: "CONFLICT", message: "The order already exists" } });
       return;
     }

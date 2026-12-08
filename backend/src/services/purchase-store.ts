@@ -28,6 +28,7 @@ export interface PurchaseStore {
   isPendingOrderExpired(reference: string, now: number): boolean;
   deleteExpiredPendingOrders(now: number): void;
   hasPurchase(purchaseId: string): boolean;
+  hasSignature(signature: string): boolean;
   savePurchaseAndDeletePending(purchase: PurchaseState, reference: string): void;
   listPurchases(customer: string): PurchaseState[];
 }
@@ -85,6 +86,10 @@ export class SqlitePurchaseStore implements PurchaseStore {
 
   hasPurchase(purchaseId: string) {
     return Boolean(this.db.prepare("SELECT 1 FROM purchases WHERE purchase_id = ?").get(purchaseId));
+  }
+
+  hasSignature(signature: string) {
+    return Boolean(this.db.prepare("SELECT 1 FROM purchases WHERE signature = ?").get(signature));
   }
 
   savePurchaseAndDeletePending(purchase: PurchaseState, reference: string) {

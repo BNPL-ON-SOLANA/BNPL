@@ -32,7 +32,7 @@ describe("purchase tracking", () => {
     await request(app).post("/pay/demo-merchant").query({ amount: 60, reference: secondReference }).send({ account: wallet });
     const duplicate = await request(app).post("/purchases/confirm").send({ signature: body.signature, reference: secondReference });
     expect(duplicate.status).toBe(409);
-    expect(duplicate.body.error.code).toBe("CONFLICT");
+    expect(duplicate.body.error.code).toBe("DUPLICATE_SIGNATURE");
   });
 
   it("can resolve the latest mock order without a reference", async () => {

@@ -37,6 +37,7 @@ export function createPurchaseRouter(store: PurchaseStore, reader: ChainReader, 
       const order = resolvedReference ? store.getPendingOrder(resolvedReference, now) : null;
       if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "No pending order exists for this reference");
       if (store.hasPurchase(order.purchaseId)) throw new ApiError(409, "DUPLICATE_PURCHASE_ID", "Purchase ID was already confirmed");
+      if (store.hasSignature(parsed.data.signature)) throw new ApiError(409, "DUPLICATE_SIGNATURE", "This transaction signature was already used");
       const purchase = await reader.confirmPurchase(parsed.data.signature, order);
       store.savePurchaseAndDeletePending(purchase, order.reference);
       response.status(201).json({ status: "confirmed", purchaseId: purchase.purchaseId });
