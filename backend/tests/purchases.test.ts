@@ -1,0 +1,89 @@
+import { PublicKey } from "@solana/web3.js";
+import request from "supertest";
+import { describe, expect, it } from "vitest";
+import { createApp } from "../src/server.js";
+import { SqlitePurchaseStore } from "../src/services/purchase-store.js";
+import { MockChainReader } from "../src/chain/reader.js";
+import { vi } from "vitest";
+
+const wallet = new PublicKey("11111111111111111111111111111111").toBase58();
+const reference = "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ";
+
+describe("purchase tracking", () => {
+  it("confirms a mock signature and returns customer history", async () => {
+    const store = new SqlitePurchaseStore(":memory:");
+    const app = createApp({ store });
+    await request(app).post("/pay/demo-merchant").query({ amount: 50, reference }).send({ account: wallet });
+    const confirmed = await request(app).post("/purchases/confirm").send({ signature: "a".repeat(64), reference });
+    expect(confirmed.status).toBe(201);
+    expect(store.getPendingOrder(reference, Math.floor(Date.now() / 1000))).toBeNull();
+    const credit = await request(app).get(`/customers/${wallet}/credit`);
+    const history = await request(app).get(`/customers/${wallet}/purchases`);
+    expect(credit.body.usedCredit).toBe("50");
+    expect(history.body.purchases[0].status).toBe("Outstanding");
+  });
+
+  it("rejects a duplicate signature", async () => {
+    const app = createApp();
+    await request(app).post("/pay/demo-merchant").query({ amount: 50, reference }).send({ account: wallet });
+    const body = { signature: "b".repeat(64), reference };
+    expect((await request(app).post("/purchases/confirm").send(body)).status).toBe(201);
+    const secondReference = "4Nd1mZQ6vQG4T8rFv8CkW7Yp2u5hJ9sL3xN6bD1aE2fG";
+    await request(app).post("/pay/demo-merchant").query({ amount: 60, reference: secondReference }).send({ account: wallet });
+    const duplicate = await request(app).post("/purchases/confirm").send({ signature: body.signature, reference: secondReference });
+    expect(duplicate.status).toBe(409);
+    expect(duplicate.body.error.code).toBe("DUPLICATE_SIGNATURE");
+  });
+
+  it("can resolve the latest mock order without a reference", async () => {
+    const app = createApp();
+    await request(app).post("/pay/demo-merchant").query({ amount: 50, reference }).send({ account: wallet });
+    const confirmed = await request(app).post("/purchases/confirm").send({ signature: "d".repeat(64) });
+    expect(confirmed.status).toBe(201);
+  });
+
+  it("requires a reference in real mode", async () => {
+    const app = createApp({ chainMode: "real" });
+    const response = await request(app).post("/purchases/confirm").send({ signature: "d".repeat(64) });
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("REFERENCE_REQUIRED");
+  });
+
+  it("rejects an expired reference and cleans expired rows", async () => {
+    let now = 100;
+    const store = new SqlitePurchaseStore(":memory:", 10);
+    const reader = new MockChainReader();
+    const readerSpy = vi.spyOn(reader, "findPendingOrderReference");
+    const app = createApp({ store, chainReader: reader, clock: () => now, pendingOrderTtlSeconds: 10 });
+    await request(app).post("/pay/demo-merchant").query({ amount: 50, reference }).send({ account: wallet });
+    now = 111;
+    const expired = await request(app).post("/purchases/confirm").send({ signature: "e".repeat(64), reference });
+    expect(expired.status).toBe(410);
+    expect(expired.body.error.code).toBe("ORDER_EXPIRED");
+    expect(readerSpy).not.toHaveBeenCalled();
+    const secondReference = "4Nd1mZQ6vQG4T8rFv8CkW7Yp2u5hJ9sL3xN6bD1aE2fG";
+    await request(app).post("/pay/demo-merchant").query({ amount: 60, reference: secondReference }).send({ account: wallet });
+    expect(store.listPendingOrders(now)).toHaveLength(1);
+    expect(store.getPendingOrder(reference, now)).toBeNull();
+  });
+
+  it("returns 404 for an unknown reference without calling the reader", async () => {
+    const reader = new MockChainReader();
+    const readerSpy = vi.spyOn(reader, "findPendingOrderReference");
+    const app = createApp({ chainReader: reader });
+    const response = await request(app).post("/purchases/confirm").send({ signature: "f".repeat(64), reference });
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe("ORDER_NOT_FOUND");
+    expect(readerSpy).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 without a reference when there are no live orders", async () => {
+    const reader = new MockChainReader();
+    const readerSpy = vi.spyOn(reader, "findPendingOrderReference");
+    const app = createApp({ chainReader: reader });
+    const response = await request(app).post("/purchases/confirm").send({ signature: "g".repeat(64) });
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe("ORDER_NOT_FOUND");
+    expect(readerSpy).not.toHaveBeenCalled();
+  });
+});

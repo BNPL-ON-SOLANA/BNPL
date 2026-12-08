@@ -1,7 +1,49 @@
-import { app } from "./app";
+import express from "express";
+import cors from "cors";
+import { PublicKey } from "@solana/web3.js";
+import { ApiError } from "./errors/api-error.js";
+import { healthRouter } from "./routes/health.js";
+import { createPayRouter } from "./routes/pay.js";
+import { createPurchaseRouter } from "./routes/purchases.js";
+import { SqlitePurchaseStore, type PurchaseStore } from "./services/purchase-store.js";
+import { MockChainReader } from "./chain/reader.js";
+import type { ChainReader } from "./chain/reader.js";
+import type { BackendOptions } from "./config/options.js";
 
-const port = Number(process.env.PORT ?? 3001);
-
-app.listen(port, () => {
-  console.log(`Backend listening on port ${port}`);
-});
+export function createApp(options: BackendOptions = {}) {
+  const pendingOrderTtlSeconds = options.pendingOrderTtlSeconds ?? 900;
+  const pendingOrderGraceSeconds = options.pendingOrderGraceSeconds ?? 3600;
+  const purchaseStore = options.store ?? new SqlitePurchaseStore(":memory:", pendingOrderTtlSeconds, pendingOrderGraceSeconds);
+  const chainReader = options.chainReader ?? new MockChainReader();
+  const settlementMint = options.settlementMint ?? new PublicKey("11111111111111111111111111111111");
+  const chainMode = options.chainMode ?? "mock";
+  const clock = options.clock ?? (() => Math.floor(Date.now() / 1000));
+  const programId = options.programId ?? new PublicKey("11111111111111111111111111111111");
+  const resolvedOptions = { ...options, store: purchaseStore, chainReader, settlementMint, chainMode, clock, pendingOrderTtlSeconds, pendingOrderGraceSeconds, programId };
+  const app = express();
+  app.use(cors());
+  app.use(express.json());
+  app.use(healthRouter);
+  app.use(createPayRouter(resolvedOptions));
+  app.use(createPurchaseRouter(resolvedOptions));
+  app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
+    if (typeof error === "object" && error !== null && "type" in error && error.type === "entity.parse.failed") {
+      response.status(400).json({ error: { code: "MALFORMED_JSON", message: "Request body is not valid JSON" } });
+      return;
+    }
+    if (error instanceof ApiError) {
+      response.status(error.statusCode).json({ error: { code: error.code, message: error.message } });
+      return;
+    }
+    if (typeof error === "object" && error !== null && "code" in error && String(error.code).startsWith("SQLITE_CONSTRAINT")) {
+      if (error instanceof Error && error.message.includes("purchases.signature")) {
+        response.status(409).json({ error: { code: "DUPLICATE_SIGNATURE", message: "This transaction signature was already used" } });
+        return;
+      }
+      response.status(409).json({ error: { code: "CONFLICT", message: "The order already exists" } });
+      return;
+    }
+    response.status(500).json({ error: { code: "INTERNAL_ERROR", message: "An unexpected error occurred" } });
+  });
+  return app;
+}

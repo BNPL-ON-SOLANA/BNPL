@@ -1,13 +1,10 @@
-import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, expect, it } from "vitest";
 import request from "supertest";
-import { app } from "../src/app";
+import { createApp } from "../src/server.js";
 
-describe("GET /health", () => {
+describe("health route", () => {
   it("returns an ok status", async () => {
-    const response = await request(app).get("/health");
-
-    assert.equal(response.status, 200);
-    assert.deepEqual(response.body, { status: "ok" });
+    const response = await request(createApp()).get("/health");
+    expect(response.body).toEqual({ status: "ok" });
   });
 });
