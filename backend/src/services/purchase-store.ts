@@ -23,17 +23,19 @@ export interface PendingOrder {
 
 export interface PurchaseStore {
   savePendingOrder(order: PendingOrder): void;
-  getPendingOrder(reference: string): PendingOrder | null;
-  listPendingOrders(): PendingOrder[];
+  getPendingOrder(reference: string, now: number): PendingOrder | null;
+  listPendingOrders(now: number): PendingOrder[];
+  isPendingOrderExpired(reference: string, now: number): boolean;
+  deleteExpiredPendingOrders(now: number): void;
   hasPurchase(purchaseId: string): boolean;
-  savePurchase(purchase: PurchaseState): void;
+  savePurchaseAndDeletePending(purchase: PurchaseState, reference: string): void;
   listPurchases(customer: string): PurchaseState[];
 }
 
 export class SqlitePurchaseStore implements PurchaseStore {
   private readonly db: Database.Database;
 
-  constructor(filename = "purchases.sqlite") {
+  constructor(filename = "purchases.sqlite", private readonly pendingOrderTtlSeconds = 900) {
     this.db = new Database(filename);
     this.db.exec(`CREATE TABLE IF NOT EXISTS purchases (
       purchase_id TEXT PRIMARY KEY,
@@ -62,22 +64,36 @@ export class SqlitePurchaseStore implements PurchaseStore {
       VALUES (@reference, @purchaseId, @amount, @merchant, @customer, @createdAt)`).run(order);
   }
 
-  getPendingOrder(reference: string) {
-    return this.db.prepare("SELECT reference, purchase_id as purchaseId, amount, merchant, customer, created_at as createdAt FROM pending_orders WHERE reference = ?").get(reference) as PendingOrder | null;
+  getPendingOrder(reference: string, now: number) {
+    const order = this.db.prepare("SELECT reference, purchase_id as purchaseId, amount, merchant, customer, created_at as createdAt FROM pending_orders WHERE reference = ?").get(reference) as PendingOrder | null;
+    return order && now - order.createdAt <= this.pendingOrderTtlSeconds ? order : null;
   }
 
-  listPendingOrders() {
-    return this.db.prepare("SELECT reference, purchase_id as purchaseId, amount, merchant, customer, created_at as createdAt FROM pending_orders ORDER BY created_at DESC").all() as PendingOrder[];
+  listPendingOrders(now: number) {
+    return (this.db.prepare("SELECT reference, purchase_id as purchaseId, amount, merchant, customer, created_at as createdAt FROM pending_orders ORDER BY created_at DESC").all() as PendingOrder[]).filter((order) => now - order.createdAt <= this.pendingOrderTtlSeconds);
+  }
+
+  isPendingOrderExpired(reference: string, now: number) {
+    const order = this.db.prepare("SELECT created_at as createdAt FROM pending_orders WHERE reference = ?").get(reference) as { createdAt: number } | null;
+    return Boolean(order && now - order.createdAt > this.pendingOrderTtlSeconds);
+  }
+
+  deleteExpiredPendingOrders(now: number) {
+    this.db.prepare("DELETE FROM pending_orders WHERE created_at < ?").run(now - this.pendingOrderTtlSeconds);
   }
 
   hasPurchase(purchaseId: string) {
     return Boolean(this.db.prepare("SELECT 1 FROM purchases WHERE purchase_id = ?").get(purchaseId));
   }
 
-  savePurchase(purchase: PurchaseState) {
-    this.db.prepare(`INSERT INTO purchases
+  savePurchaseAndDeletePending(purchase: PurchaseState, reference: string) {
+    const transaction = this.db.transaction(() => {
+      this.db.prepare(`INSERT INTO purchases
       (purchase_id, signature, customer, merchant, original_amount, outstanding_debt, amount_repaid, due_at, status)
       VALUES (@purchaseId, @signature, @customer, @merchant, @originalAmount, @outstandingDebt, @amountRepaid, @dueAt, @status)`).run(purchase);
+      this.db.prepare("DELETE FROM pending_orders WHERE reference = ?").run(reference);
+    });
+    transaction();
   }
 
   listPurchases(customer: string) {

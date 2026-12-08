@@ -23,7 +23,7 @@ function parsePublicKey(value: string, field: string): PublicKey {
   }
 }
 
-export function createPayRouter(merchantService: MerchantService, chainReader: ChainReader, store: PurchaseStore, settlementMint: PublicKey) {
+export function createPayRouter(merchantService: MerchantService, chainReader: ChainReader, store: PurchaseStore, settlementMint: PublicKey, clock: () => number = () => Math.floor(Date.now() / 1000)) {
   const payRouter = Router();
   function getMerchant(merchantId: string) {
     const merchant = merchantService.findById(merchantId);
@@ -44,6 +44,8 @@ payRouter.get("/pay/:merchantId", (request, response, next) => {
 
 payRouter.post("/pay/:merchantId", async (request, response, next) => {
   try {
+    const now = clock();
+    store.deleteExpiredPendingOrders(now);
     const merchant = getMerchant(request.params.merchantId);
     const parsedBody = bodySchema.safeParse(request.body);
     const parsedQuery = querySchema.safeParse(request.query);
@@ -65,7 +67,7 @@ payRouter.post("/pay/:merchantId", async (request, response, next) => {
     const built = buildAuthorizePurchase(customer, BigInt(parsedQuery.data.amount));
     built.transaction.instructions[0].keys.push({ pubkey: reference, isSigner: false, isWritable: false });
     const purchaseId = Buffer.from(built.purchaseId!).toString("hex");
-    const createdAt = Math.floor(Date.now() / 1000);
+    const createdAt = now;
     store.savePendingOrder({ reference: reference.toBase58(), purchaseId, amount: String(parsedQuery.data.amount), merchant: merchant.wallet.toBase58(), customer: customer.toBase58(), createdAt });
 
     response.json({

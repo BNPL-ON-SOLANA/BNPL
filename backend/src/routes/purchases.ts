@@ -15,20 +15,23 @@ function wallet(value: string, field: string) {
   try { return new PublicKey(value).toBase58(); } catch { throw new ApiError(400, "INVALID_PUBLIC_KEY", `${field} is not a valid Solana public key`); }
 }
 
-export function createPurchaseRouter(store: PurchaseStore, reader: ChainReader, chainMode: ChainMode = "mock") {
+export function createPurchaseRouter(store: PurchaseStore, reader: ChainReader, chainMode: ChainMode = "mock", clock: () => number = () => Math.floor(Date.now() / 1000)) {
   const router = Router();
   router.post("/purchases/confirm", async (request, response, next) => {
     try {
       const parsed = confirmSchema.safeParse(request.body);
       if (!parsed.success) throw new ApiError(400, "INVALID_REQUEST", "signature and optional reference are required");
       if (chainMode === "real" && !parsed.data.reference) throw new ApiError(400, "REFERENCE_REQUIRED", "reference is required in real mode");
-      const candidates = parsed.data.reference ? [store.getPendingOrder(wallet(parsed.data.reference, "reference"))].filter((order): order is NonNullable<typeof order> => order !== null) : store.listPendingOrders();
+      const now = clock();
+      const reference = parsed.data.reference ? wallet(parsed.data.reference, "reference") : null;
+      const candidates = reference ? [store.getPendingOrder(reference, now)].filter((order): order is NonNullable<typeof order> => order !== null) : store.listPendingOrders(now);
       const resolvedReference = await reader.findPendingOrderReference(parsed.data.signature, candidates);
-      const order = resolvedReference ? store.getPendingOrder(resolvedReference) : null;
+      const order = resolvedReference ? store.getPendingOrder(resolvedReference, now) : null;
+      if (!order && reference && store.isPendingOrderExpired(reference, now)) throw new ApiError(410, "ORDER_EXPIRED", "Pending order has expired");
       if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "No pending order exists for this reference");
       if (store.hasPurchase(order.purchaseId)) throw new ApiError(409, "DUPLICATE_PURCHASE_ID", "Purchase ID was already confirmed");
       const purchase = await reader.confirmPurchase(parsed.data.signature, order);
-      store.savePurchase(purchase);
+      store.savePurchaseAndDeletePending(purchase, order.reference);
       response.status(201).json({ status: "confirmed", purchaseId: purchase.purchaseId });
     } catch (error) { next(error); }
   });
