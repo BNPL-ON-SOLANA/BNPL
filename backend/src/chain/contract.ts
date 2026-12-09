@@ -20,6 +20,19 @@ export const instructions = {
   mark_overdue: ["purchase_id:[u8;16]"],
 } as const;
 
+export const instructionAccounts = {
+  initialize_pool: ["admin", "pool_config", "settlement_mint", "vault_token_account", "system_program", "token_program", "associated_token_program"],
+  create_customer_credit: ["customer", "customer_credit", "system_program"],
+  set_credit_limit: ["admin", "pool_config", "customer", "customer_credit"],
+  register_merchant: ["merchant", "merchant_account", "system_program"],
+  set_merchant_active: ["admin", "pool_config", "merchant", "merchant_account"],
+  deposit_liquidity: ["provider", "pool_config", "vault_token_account", "provider_token_account", "settlement_mint", "token_program"],
+  withdraw_liquidity: ["admin", "pool_config", "vault_token_account", "recipient_token_account", "settlement_mint", "token_program"],
+  authorize_purchase: ["customer", "pool_config", "customer_credit", "merchant", "merchant_account", "purchase_record", "vault_token_account", "merchant_token_account", "settlement_mint", "clock", "system_program", "token_program"],
+  repay_purchase: ["customer", "pool_config", "customer_credit", "purchase_record", "customer_token_account", "vault_token_account", "settlement_mint", "token_program"],
+  mark_overdue: ["caller", "customer", "customer_credit", "purchase_record", "clock"],
+} as const;
+
 export type PurchaseStatus = "Outstanding" | "Repaid" | "Overdue";
 
 export interface PoolConfig {
