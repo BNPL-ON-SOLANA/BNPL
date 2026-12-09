@@ -118,7 +118,11 @@ Set `PROGRAM_ID`, `POOL_ADDRESS`, and `SETTLEMENT_MINT` from the deployed progra
 
 Set `ADMIN_KEYPAIR` to a local keypair file path. Never commit that file.
 
+Set `MERCHANT_KEYPAIR` to a local merchant keypair file path for merchant registration.
+
 Run `npx tsx scripts/admin.ts init-pool 259200 0`.
+
+Run `npx tsx scripts/admin.ts register-merchant` before merchant activation.
 
 Run `npx tsx scripts/admin.ts activate-merchant MERCHANT_WALLET`.
 
