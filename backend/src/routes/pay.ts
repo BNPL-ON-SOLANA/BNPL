@@ -34,6 +34,7 @@ export function createPayRouter(options: BackendOptions = {}) {
   const clock = options.clock ?? (() => Math.floor(Date.now() / 1000));
   const chainMode = options.chainMode ?? "mock";
   const programId = options.programId ?? new PublicKey("11111111111111111111111111111111");
+  const connection = options.connection;
   const payRouter = Router();
   function getMerchant(merchantId: string) {
     const merchant = merchantService.findById(merchantId);
@@ -57,7 +58,6 @@ payRouter.post("/pay/:merchantId", async (request, response, next) => {
     const now = clock();
     store.deleteExpiredPendingOrders(now);
     const merchant = getMerchant(request.params.merchantId);
-    if (chainMode === "real") throw new ApiError(501, "TX_BUILDER_NOT_READY", "Real transaction builders are not ready until the program IDL is published");
     const parsedBody = bodySchema.safeParse(request.body);
     const parsedQuery = querySchema.safeParse(request.query);
     if (!parsedBody.success || !parsedQuery.success) {
@@ -72,8 +72,9 @@ payRouter.post("/pay/:merchantId", async (request, response, next) => {
       throw new ApiError(422, decision.reason, `Advisory credit check refused: ${decision.reason}`);
     }
     // The real check reads merchant.settlement_account from chain once the IDL exists.
-    const built = buildAuthorizePurchase(customer, BigInt(parsedQuery.data.amount), programId);
-    built.transaction.instructions[0].keys.push({ pubkey: reference, isSigner: false, isWritable: false });
+    const recentBlockhash = chainMode === "real" ? (await connection?.getLatestBlockhash())?.blockhash : new PublicKey("SysvarRecentB1ockHashes11111111111111111111").toBase58();
+    if (!recentBlockhash) throw new ApiError(502, "RPC_ERROR", "Unable to fetch a recent blockhash");
+    const built = buildAuthorizePurchase({ customer, merchant: merchant.wallet, settlementMint, amount: BigInt(parsedQuery.data.amount), recentBlockhash, reference, programId });
     const purchaseId = Buffer.from(built.purchaseId!).toString("hex");
     const createdAt = now;
     store.savePendingOrder({ reference: reference.toBase58(), purchaseId, amount: String(parsedQuery.data.amount), merchant: merchant.wallet.toBase58(), customer: customer.toBase58(), createdAt });

@@ -1,54 +1,47 @@
 import { randomBytes } from "node:crypto";
-import { PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
+import { PublicKey, SystemProgram, SYSVAR_CLOCK_PUBKEY, Transaction, TransactionInstruction } from "@solana/web3.js";
+import { PROGRAM_ID } from "./contract.js";
+import { findAssociatedTokenAddress, findCreditPda, findMerchantPda, findPoolPda, findPurchasePda, findVaultAta, TOKEN_PROGRAM_ID, instructionDiscriminator } from "./pda.js";
 
-const TOKEN_PROGRAM_ID = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
-const ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+export interface UnsignedTransaction { transaction: Transaction; purchaseId?: Uint8Array; }
+export interface AuthorizePurchaseArgs { customer: PublicKey; merchant: PublicKey; settlementMint: PublicKey; amount: bigint; recentBlockhash: string; reference?: PublicKey; purchaseId?: Uint8Array; programId?: PublicKey; }
+export interface RepayPurchaseArgs { customer: PublicKey; settlementMint: PublicKey; amount: bigint; purchaseId: Uint8Array; recentBlockhash: string; programId?: PublicKey; }
+
+const U64_MAX = 18_446_744_073_709_551_615n;
 const MOCK_BLOCKHASH = new PublicKey("SysvarRecentB1ockHashes11111111111111111111").toBase58();
 
-export interface UnsignedTransaction {
-  transaction: Transaction;
-  purchaseId?: Uint8Array;
+function checkedU64(value: bigint) { if (value < 0n || value > U64_MAX) throw new Error("amount must fit u64"); }
+function baseTransaction(customer: PublicKey, recentBlockhash = MOCK_BLOCKHASH) { return new Transaction({ feePayer: customer, recentBlockhash }); }
+function data(name: string, args: Buffer = Buffer.alloc(0)) { return Buffer.concat([instructionDiscriminator(name), args]); }
+function account(pubkey: PublicKey, isSigner = false, isWritable = false) { return { pubkey, isSigner, isWritable }; }
+function u64(value: bigint) { checkedU64(value); const output = Buffer.alloc(8); output.writeBigUInt64LE(value); return output; }
+
+export function buildCreateCustomerCredit(customer: PublicKey, recentBlockhash = MOCK_BLOCKHASH, programId = new PublicKey(PROGRAM_ID)): UnsignedTransaction {
+  const keys = [account(customer, true, true), account(findCreditPda(customer, programId), false, true), account(SystemProgram.programId)];
+  return { transaction: baseTransaction(customer, recentBlockhash).add(new TransactionInstruction({ programId, keys, data: data("create_customer_credit") })) };
 }
 
-function baseTransaction(customer: PublicKey): Transaction {
-  return new Transaction({ feePayer: customer, recentBlockhash: MOCK_BLOCKHASH });
+export function buildAuthorizePurchase(args: AuthorizePurchaseArgs): UnsignedTransaction {
+  const programId = args.programId ?? new PublicKey(PROGRAM_ID);
+  const purchaseId = args.purchaseId ?? randomBytes(16);
+  if (purchaseId.length !== 16) throw new Error("purchase_id must contain 16 bytes");
+  const pool = findPoolPda(programId);
+  const keys = [
+    account(args.customer, true, true), account(pool), account(findCreditPda(args.customer, programId), false, true), account(args.merchant), account(findMerchantPda(args.merchant, programId)),
+    account(findPurchasePda(args.customer, purchaseId, programId), false, true), account(findVaultAta(args.settlementMint, programId), false, true), account(findAssociatedTokenAddress(args.merchant, args.settlementMint), false, true), account(args.settlementMint), account(SYSVAR_CLOCK_PUBKEY), account(SystemProgram.programId), account(TOKEN_PROGRAM_ID),
+  ];
+  if (args.reference) keys.push(account(args.reference));
+  const instructionData = data("authorize_purchase", Buffer.concat([u64(args.amount), Buffer.from(purchaseId)]));
+  return { transaction: baseTransaction(args.customer, args.recentBlockhash).add(new TransactionInstruction({ programId, keys, data: instructionData })), purchaseId };
 }
 
-function instruction(name: string, customer: PublicKey, programId: PublicKey, data: Uint8Array) {
-  return new TransactionInstruction({
-    programId,
-    keys: [{ pubkey: customer, isSigner: true, isWritable: true }],
-    data: Buffer.concat([Buffer.from(name), Buffer.from(":"), Buffer.from(data)]),
-  });
+export function buildRepayPurchase(args: RepayPurchaseArgs): UnsignedTransaction {
+  const programId = args.programId ?? new PublicKey(PROGRAM_ID);
+  if (args.purchaseId.length !== 16) throw new Error("purchase_id must contain 16 bytes");
+  const keys = [account(args.customer, true), account(findPoolPda(programId)), account(findCreditPda(args.customer, programId), false, true), account(findPurchasePda(args.customer, args.purchaseId, programId), false, true), account(findAssociatedTokenAddress(args.customer, args.settlementMint), false, true), account(findVaultAta(args.settlementMint, programId), false, true), account(args.settlementMint), account(TOKEN_PROGRAM_ID)];
+  const instructionData = data("repay_purchase", Buffer.concat([u64(args.amount), Buffer.from(args.purchaseId)]));
+  return { transaction: baseTransaction(args.customer, args.recentBlockhash).add(new TransactionInstruction({ programId, keys, data: instructionData })) };
 }
 
-export function buildCreateCustomerCredit(customer: PublicKey, programId = SystemProgram.programId): UnsignedTransaction {
-  return { transaction: baseTransaction(customer).add(instruction("create_customer_credit", customer, programId, new Uint8Array())) };
-}
-
-export function buildAuthorizePurchase(customer: PublicKey, amount: bigint, programId = SystemProgram.programId): UnsignedTransaction {
-  if (amount <= 0n || amount > 18_446_744_073_709_551_615n) throw new Error("amount must fit u64");
-  const purchaseId = randomBytes(16);
-  const data = Buffer.alloc(24);
-  data.writeBigUInt64LE(amount, 0);
-  Buffer.from(purchaseId).copy(data, 8);
-  return { transaction: baseTransaction(customer).add(instruction("authorize_purchase", customer, programId, data)), purchaseId };
-}
-
-export function buildRepayPurchase(customer: PublicKey, amount: bigint, programId = SystemProgram.programId): UnsignedTransaction {
-  if (amount <= 0n || amount > 18_446_744_073_709_551_615n) throw new Error("amount must fit u64");
-  const data = Buffer.alloc(8);
-  data.writeBigUInt64LE(amount, 0);
-  return { transaction: baseTransaction(customer).add(instruction("repay_purchase", customer, programId, data)) };
-}
-
-export function deriveMerchantTokenAccount(merchant: PublicKey, settlementMint: PublicKey): PublicKey {
-  return PublicKey.findProgramAddressSync(
-    [merchant.toBytes(), TOKEN_PROGRAM_ID.toBytes(), settlementMint.toBytes()],
-    ASSOCIATED_TOKEN_PROGRAM_ID,
-  )[0];
-}
-
-export function validateMerchantTokenAccount(merchantTokenAccount: PublicKey, merchant: PublicKey, settlementMint: PublicKey): boolean {
-  return merchantTokenAccount.equals(deriveMerchantTokenAccount(merchant, settlementMint));
-}
+export function deriveMerchantTokenAccount(merchant: PublicKey, settlementMint: PublicKey) { return findAssociatedTokenAddress(merchant, settlementMint); }
+export function validateMerchantTokenAccount(merchantTokenAccount: PublicKey, merchant: PublicKey, settlementMint: PublicKey) { return merchantTokenAccount.equals(deriveMerchantTokenAccount(merchant, settlementMint)); }

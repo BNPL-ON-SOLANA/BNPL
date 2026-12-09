@@ -34,10 +34,10 @@ describe("Solana Pay request", () => {
     expect(response.body.error.code).toBe("MERCHANT_NOT_REGISTERED");
   });
 
-  it("does not build placeholder transactions in real mode", async () => {
-    const response = await request(createApp({ chainMode: "real" })).post("/pay/demo-merchant").query({ amount: 10, reference: "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ" }).send({ account });
-    expect(response.status).toBe(501);
-    expect(response.body.error.code).toBe("TX_BUILDER_NOT_READY");
+  it("builds a real mode transaction with a fetched blockhash", async () => {
+    const response = await request(createApp({ chainMode: "real", connection: { getLatestBlockhash: async () => ({ blockhash: account }) } as any })).post("/pay/demo-merchant").query({ amount: 10, reference: "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ" }).send({ account });
+    expect(response.status).toBe(200);
+    expect(response.body.transaction).toBeTypeOf("string");
   });
 
   it("rejects a reference that has no pending order", async () => {
