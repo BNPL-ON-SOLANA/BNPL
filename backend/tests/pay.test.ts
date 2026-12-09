@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { createApp } from "../src/server.js";
 import { MockChainReader } from "../src/chain/reader.js";
 import { vi } from "vitest";
+import { PROGRAM_ID } from "../src/chain/contract.js";
 
 const account = new PublicKey("11111111111111111111111111111111").toBase58();
 
@@ -21,6 +22,7 @@ describe("Solana Pay request", () => {
     expect(response.body.message).toContain("sign");
     const transaction = (await import("@solana/web3.js")).Transaction.from(Buffer.from(response.body.transaction, "base64"));
     expect(transaction.signatures.some(({ signature }) => signature !== null)).toBe(false);
+    expect(transaction.instructions[0].programId.toBase58()).toBe(PROGRAM_ID);
   });
 
   it("returns safe errors for invalid input", async () => {

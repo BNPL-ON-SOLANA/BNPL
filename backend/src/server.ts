@@ -9,6 +9,7 @@ import { SqlitePurchaseStore, type PurchaseStore } from "./services/purchase-sto
 import { MockChainReader } from "./chain/reader.js";
 import type { ChainReader } from "./chain/reader.js";
 import type { BackendOptions } from "./config/options.js";
+import { PROGRAM_ID } from "./chain/contract.js";
 
 export function createApp(options: BackendOptions = {}) {
   const pendingOrderTtlSeconds = options.pendingOrderTtlSeconds ?? 900;
@@ -18,7 +19,7 @@ export function createApp(options: BackendOptions = {}) {
   const settlementMint = options.settlementMint ?? new PublicKey("11111111111111111111111111111111");
   const chainMode = options.chainMode ?? "mock";
   const clock = options.clock ?? (() => Math.floor(Date.now() / 1000));
-  const programId = options.programId ?? new PublicKey("11111111111111111111111111111111");
+  const programId = options.programId ?? new PublicKey(PROGRAM_ID);
   const resolvedOptions = { ...options, store: purchaseStore, chainReader, settlementMint, chainMode, clock, pendingOrderTtlSeconds, pendingOrderGraceSeconds, programId };
   const app = express();
   app.use(cors());

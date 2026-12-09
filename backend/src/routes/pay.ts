@@ -10,6 +10,7 @@ import { MockChainReader } from "../chain/reader.js";
 import type { PurchaseStore } from "../services/purchase-store.js";
 import type { BackendOptions } from "../config/options.js";
 import { SqlitePurchaseStore } from "../services/purchase-store.js";
+import { PROGRAM_ID } from "../chain/contract.js";
 
 const bodySchema = z.object({ account: z.string().min(1) }).strict();
 const querySchema = z.object({
@@ -33,7 +34,7 @@ export function createPayRouter(options: BackendOptions = {}) {
   const settlementMint = options.settlementMint ?? new PublicKey("11111111111111111111111111111111");
   const clock = options.clock ?? (() => Math.floor(Date.now() / 1000));
   const chainMode = options.chainMode ?? "mock";
-  const programId = options.programId ?? new PublicKey("11111111111111111111111111111111");
+  const programId = options.programId ?? new PublicKey(PROGRAM_ID);
   const connection = options.connection;
   const payRouter = Router();
   function getMerchant(merchantId: string) {

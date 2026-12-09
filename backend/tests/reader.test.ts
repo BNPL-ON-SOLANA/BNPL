@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { RealChainReader } from "../src/chain/reader.js";
 import { ApiError } from "../src/errors/api-error.js";
 import type { PendingOrder } from "../src/services/purchase-store.js";
-import { accountDiscriminator } from "../src/chain/pda.js";
+import { accountDiscriminator, findPurchasePda } from "../src/chain/pda.js";
 
 const customer = new PublicKey("11111111111111111111111111111111");
 const reference = new PublicKey("BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ");
@@ -73,5 +73,6 @@ describe("real chain reader errors", () => {
     const connection = { getParsedTransaction: vi.fn().mockResolvedValue(transaction([customer, reference], program)), getAccountInfo: vi.fn().mockResolvedValue({ data: purchaseData }) } as any;
     const reader = new RealChainReader(connection, program, customer);
     expect(await errorCode(() => reader.confirmPurchase("sig", order))).toBe("ORDER_MISMATCH");
+    expect(connection.getAccountInfo).toHaveBeenLastCalledWith(findPurchasePda(customer, Buffer.from(order.purchaseId, "hex"), program));
   });
 });

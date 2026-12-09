@@ -3,10 +3,12 @@ import { createApp } from "./server.js";
 import { SqlitePurchaseStore } from "./services/purchase-store.js";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { MockChainReader, RealChainReader } from "./chain/reader.js";
+import { assertPoolAddress } from "./config/pool.js";
 
 const env = loadEnv();
 const programId = new PublicKey(env.PROGRAM_ID);
 const poolAddress = new PublicKey(env.POOL_ADDRESS);
+if (env.CHAIN_MODE === "real") assertPoolAddress(poolAddress, programId);
 const connection = new Connection(env.RPC_URL);
 const reader = env.CHAIN_MODE === "real" ? new RealChainReader(connection, programId, poolAddress) : new MockChainReader();
 createApp({

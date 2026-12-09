@@ -70,7 +70,7 @@ export class RealChainReader implements ChainReader {
     const accountKeys = transaction.transaction.message.accountKeys.map((account) => account.pubkey.toBase58());
     if (!accountKeys.includes(order.reference)) throw new ApiError(422, "REFERENCE_MISSING", "Transaction does not contain the order reference");
     if (accountKeys[0] !== order.customer) throw new ApiError(422, "SIGNER_MISMATCH", "Transaction fee payer does not match the customer");
-    const purchaseInfo = await this.getAccountInfo(findPurchasePda(new PublicKey(order.customer), Buffer.from(order.purchaseId, "hex")));
+    const purchaseInfo = await this.getAccountInfo(findPurchasePda(new PublicKey(order.customer), Buffer.from(order.purchaseId, "hex"), this.programId));
     if (!purchaseInfo) throw new ApiError(404, "PURCHASE_NOT_FOUND", "Purchase record does not exist");
     const record = decodePurchaseRecord(purchaseInfo);
     if (record.customer !== order.customer || record.merchant !== order.merchant || record.original_amount !== BigInt(order.amount)) throw new ApiError(422, "ORDER_MISMATCH", "Purchase record does not match the pending order");
