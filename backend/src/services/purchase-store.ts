@@ -9,7 +9,7 @@ export interface PurchaseState {
   outstandingDebt: string;
   amountRepaid: string;
   dueAt: string;
-  status: "Outstanding" | "Repaid";
+  status: "Outstanding" | "Repaid" | "Overdue";
 }
 
 export interface PendingOrder {

@@ -1,4 +1,4 @@
-import type { PublicKey } from "@solana/web3.js";
+import type { Connection, PublicKey } from "@solana/web3.js";
 import type { ChainReader } from "../chain/reader.js";
 import type { PurchaseStore } from "../services/purchase-store.js";
 
@@ -13,4 +13,6 @@ export interface BackendOptions {
   pendingOrderTtlSeconds?: number;
   pendingOrderGraceSeconds?: number;
   programId?: PublicKey;
+  connection?: Connection;
+  merchantWallet?: PublicKey;
 }

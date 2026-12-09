@@ -2,6 +2,7 @@ import { Connection, PublicKey } from "@solana/web3.js";
 import type { CustomerCreditAccount, MerchantAccount, PoolConfig } from "./contract.js";
 import type { PendingOrder, PurchaseState } from "../services/purchase-store.js";
 import { ApiError } from "../errors/api-error.js";
+import { decodeCustomerCreditAccount, decodeMerchantAccount, decodePoolConfig, decodePurchaseRecord, findCreditPda, findMerchantPda, findPoolPda, findPurchasePda } from "./pda.js";
 
 export interface ChainReader {
   getVaultBalance(): Promise<bigint>;
@@ -19,6 +20,8 @@ export class MockChainReader implements ChainReader {
       owner: "11111111111111111111111111111111",
       credit_limit: 1_000n,
       used_credit: 0n,
+      overdue_count: 0,
+      bump: 0,
     },
     private readonly vaultBalance = 1_000_000n,
   ) {}
@@ -28,8 +31,8 @@ export class MockChainReader implements ChainReader {
     return { ...this.credit, used_credit: this.usedCreditByCustomer.get(customer.toBase58()) ?? this.credit.used_credit };
   }
   async getVaultBalance() { return this.vaultBalance; }
-  async getPoolConfig() { return { admin: "11111111111111111111111111111111", vault: "11111111111111111111111111111111", repayment_period_seconds: 30n * 24n * 60n * 60n }; }
-  async getMerchantAccount(_merchant: PublicKey) { return { owner: "11111111111111111111111111111111", active: true }; }
+  async getPoolConfig() { return { admin: "11111111111111111111111111111111", settlement_mint: "11111111111111111111111111111111", vault_token_account: "11111111111111111111111111111111", repayment_period_seconds: 30n * 24n * 60n * 60n, minimum_liquidity_reserve: 0n, bump: 0 }; }
+  async getMerchantAccount(_merchant: PublicKey): Promise<MerchantAccount | null> { return { owner: "11111111111111111111111111111111", active: true, bump: 0 }; }
   async confirmPurchase(_signature: string, order: PendingOrder): Promise<PurchaseState> {
     const customer = order.customer;
     this.usedCreditByCustomer.set(customer, (this.usedCreditByCustomer.get(customer) ?? this.credit?.used_credit ?? 0n) + BigInt(order.amount));
@@ -40,16 +43,38 @@ export class MockChainReader implements ChainReader {
 
 export class RealChainReader implements ChainReader {
   constructor(private readonly connection: Connection, private readonly programId: PublicKey, private readonly poolAddress: PublicKey) {}
-  async getVaultBalance(): Promise<bigint> { throw new ApiError(501, "IDL_NOT_READY", "Real vault balance decoding requires the published program IDL"); }
-  async getCreditAccount(_customer: PublicKey): Promise<CustomerCreditAccount | null> { throw new ApiError(501, "IDL_NOT_READY", "Real credit decoding requires the published program IDL"); }
-  async getPoolConfig(): Promise<PoolConfig> { throw new ApiError(501, "IDL_NOT_READY", "Real pool decoding requires the published program IDL"); }
-  async getMerchantAccount(_merchant: PublicKey): Promise<MerchantAccount | null> { throw new ApiError(501, "IDL_NOT_READY", "Real merchant decoding requires the published program IDL"); }
+  async getVaultBalance(): Promise<bigint> {
+    const pool = await this.getPoolConfig();
+    try {
+      const balance = await this.connection.getTokenAccountBalance(new PublicKey(pool.vault_token_account));
+      return BigInt(balance.value.amount);
+    } catch {
+      throw new ApiError(502, "RPC_ERROR", "Unable to read the pool vault balance");
+    }
+  }
+  async getCreditAccount(customer: PublicKey): Promise<CustomerCreditAccount | null> {
+    const info = await this.getAccountInfo(findCreditPda(customer, this.programId));
+    return info ? decodeCustomerCreditAccount(info) : null;
+  }
+  async getPoolConfig(): Promise<PoolConfig> {
+    const info = await this.getAccountInfo(findPoolPda(this.programId));
+    if (!info) throw new ApiError(404, "POOL_NOT_FOUND", "Pool configuration does not exist");
+    return decodePoolConfig(info);
+  }
+  async getMerchantAccount(merchant: PublicKey): Promise<MerchantAccount | null> {
+    const info = await this.getAccountInfo(findMerchantPda(merchant, this.programId));
+    return info ? decodeMerchantAccount(info) : null;
+  }
   async confirmPurchase(signature: string, order: PendingOrder): Promise<PurchaseState> {
     const transaction = await this.getValidTransaction(signature);
     const accountKeys = transaction.transaction.message.accountKeys.map((account) => account.pubkey.toBase58());
     if (!accountKeys.includes(order.reference)) throw new ApiError(422, "REFERENCE_MISSING", "Transaction does not contain the order reference");
     if (accountKeys[0] !== order.customer) throw new ApiError(422, "SIGNER_MISMATCH", "Transaction fee payer does not match the customer");
-    throw new ApiError(501, "IDL_NOT_READY", "Real purchase record decoding requires the published program IDL");
+    const purchaseInfo = await this.getAccountInfo(findPurchasePda(new PublicKey(order.customer), Buffer.from(order.purchaseId, "hex"), this.programId));
+    if (!purchaseInfo) throw new ApiError(404, "PURCHASE_NOT_FOUND", "Purchase record does not exist");
+    const record = decodePurchaseRecord(purchaseInfo);
+    if (record.customer !== order.customer || record.merchant !== order.merchant || record.original_amount !== BigInt(order.amount)) throw new ApiError(422, "ORDER_MISMATCH", "Purchase record does not match the pending order");
+    return { purchaseId: order.purchaseId, signature, customer: record.customer, merchant: record.merchant, originalAmount: record.original_amount.toString(), outstandingDebt: record.outstanding_debt.toString(), amountRepaid: record.amount_repaid.toString(), dueAt: record.due_at.toString(), status: record.status };
   }
   async findPendingOrderReference(signature: string, orders: PendingOrder[]) {
     const transaction = await this.getValidTransaction(signature);
@@ -71,5 +96,14 @@ export class RealChainReader implements ChainReader {
     const hasProgramInstruction = transaction.transaction.message.instructions.some((instruction) => "programId" in instruction && instruction.programId.equals(this.programId));
     if (!hasProgramInstruction) throw new ApiError(422, "WRONG_PROGRAM", "Transaction does not call the BNPL program");
     return transaction;
+  }
+  private async getAccountInfo(address: PublicKey): Promise<Buffer | null> {
+    try {
+      const info = await this.connection.getAccountInfo(address);
+      if (!info) return null;
+      return Buffer.isBuffer(info.data) ? info.data : Buffer.from(info.data[0], "base64");
+    } catch {
+      throw new ApiError(502, "RPC_ERROR", "Unable to read account from RPC");
+    }
   }
 }

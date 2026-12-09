@@ -10,6 +10,7 @@ const envSchema = z.object({
   DB_PATH: z.string().min(1).default("purchases.sqlite"),
   PENDING_ORDER_TTL_SECONDS: z.coerce.number().int().positive().default(900),
   PENDING_ORDER_GRACE_SECONDS: z.coerce.number().int().nonnegative().default(3600),
+  MERCHANT_WALLET: z.string().min(1).optional(),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;
@@ -19,5 +20,6 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
   if (!result.success) {
     throw new Error(`Invalid environment: ${result.error.issues.map((issue) => issue.path.join(".")).join(", ")}`);
   }
+  if (result.data.CHAIN_MODE === "real" && !result.data.MERCHANT_WALLET) throw new Error("Invalid environment: MERCHANT_WALLET");
   return result.data;
 }
