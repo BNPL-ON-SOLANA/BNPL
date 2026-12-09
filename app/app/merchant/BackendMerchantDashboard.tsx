@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect, useState } from "react";
@@ -7,6 +6,7 @@ import type { FormEvent } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { Keypair, PublicKey } from "@solana/web3.js";
 
+import { SolanaPayQRCode } from "../../src/components/SolanaPayQRCode";
 import { ConnectWalletButton } from "../../src/components/ConnectWalletButton";
 
 import {
@@ -556,16 +556,16 @@ function MerchantWorkspace({
                     Copy payment reference
                   </button>
 
-                  <div className={styles.qrPlaceholder}>
-                    <span aria-hidden="true">▦</span>
-
-                    <strong>Solana Pay QR code</strong>
-
-                    <small>
-                      QR generation will be implemented
-                      in Step 14.
-                    </small>
-                  </div>
+                  <SolanaPayQRCode
+                    key={preparedOrder.reference}
+                    request={{
+                      merchantId: MERCHANT_ID,
+                      orderId: preparedOrder.orderId,
+                      description: preparedOrder.description,
+                      amount: preparedOrder.amount,
+                      reference: preparedOrder.reference,
+                    }}
+                  />
                 </div>
               </section>
 
