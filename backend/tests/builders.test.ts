@@ -1,6 +1,6 @@
 import { PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
-import { buildAuthorizePurchase, buildCreateCustomerCredit, buildRepayPurchase, deriveMerchantTokenAccount, validateMerchantTokenAccount } from "../src/chain/builders.js";
+import { buildAuthorizePurchase, buildCreateCustomerCredit, buildDepositLiquidity, buildInitializePool, buildRegisterMerchant, buildRepayPurchase, buildSetCreditLimit, buildSetMerchantActive, buildWithdrawLiquidity, deriveMerchantTokenAccount, validateMerchantTokenAccount } from "../src/chain/builders.js";
 import { PROGRAM_ID } from "../src/chain/contract.js";
 import { findAssociatedTokenAddress, findCreditPda, findMerchantPda, findPoolPda, findPurchasePda, findVaultAta, instructionDiscriminator, TOKEN_PROGRAM_ID } from "../src/chain/pda.js";
 
@@ -55,5 +55,30 @@ describe("unsigned instruction builders", () => {
     expect(instruction.keys.map((key) => key.pubkey.toBase58())).toEqual([wallet.toBase58(), findPoolPda().toBase58(), findCreditPda(wallet).toBase58(), findPurchasePda(wallet, id).toBase58(), findAssociatedTokenAddress(wallet, wallet).toBase58(), findVaultAta(wallet).toBase58(), wallet.toBase58(), TOKEN_PROGRAM_ID.toBase58()]);
     expect(instruction.keys.map((key) => [key.isSigner, key.isWritable])).toEqual([[true, false], [false, false], [false, true], [false, true], [false, true], [false, true], [false, false], [false, false]]);
     expect(instruction.data).toEqual(Buffer.concat([instructionDiscriminator("repay_purchase"), Buffer.from("0300000000000000", "hex"), Buffer.from(id)]));
+  });
+
+  it("encodes initialize pool and liquidity admin builders", () => {
+    const initialized = buildInitializePool({ admin: wallet, settlementMint: wallet, repaymentPeriodSeconds: 3600n, minimumLiquidityReserve: 7n, recentBlockhash: blockhash });
+    expect(initialized.transaction.instructions[0].keys.map((key) => key.pubkey.toBase58())).toEqual([wallet.toBase58(), findPoolPda().toBase58(), wallet.toBase58(), findVaultAta(wallet).toBase58(), "11111111111111111111111111111111", TOKEN_PROGRAM_ID.toBase58(), "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"]);
+    expect(initialized.transaction.instructions[0].data).toEqual(Buffer.concat([instructionDiscriminator("initialize_pool"), Buffer.from("100e000000000000", "hex"), Buffer.from("0700000000000000", "hex")]));
+    const deposit = buildDepositLiquidity({ provider: wallet, settlementMint: wallet, amount: 5n, recentBlockhash: blockhash }).transaction.instructions[0];
+    expect(deposit.keys.map((key) => key.pubkey.toBase58())).toEqual([wallet.toBase58(), findPoolPda().toBase58(), findVaultAta(wallet).toBase58(), findAssociatedTokenAddress(wallet, wallet).toBase58(), wallet.toBase58(), TOKEN_PROGRAM_ID.toBase58()]);
+    expect(deposit.keys.map((key) => [key.isSigner, key.isWritable])).toEqual([[true, false], [false, false], [false, true], [false, true], [false, false], [false, false]]);
+    expect(deposit.data).toEqual(Buffer.concat([instructionDiscriminator("deposit_liquidity"), Buffer.from("0500000000000000", "hex")]));
+    const withdraw = buildWithdrawLiquidity({ admin: wallet, settlementMint: wallet, amount: 4n, recentBlockhash: blockhash }).transaction.instructions[0];
+    expect(withdraw.data).toEqual(Buffer.concat([instructionDiscriminator("withdraw_liquidity"), Buffer.from("0400000000000000", "hex")]));
+    expect(withdraw.keys[0].isSigner).toBe(true);
+  });
+
+  it("encodes merchant and credit administration builders", () => {
+    const register = buildRegisterMerchant({ merchant, recentBlockhash: blockhash }).transaction.instructions[0];
+    expect(register.keys.map((key) => key.pubkey.toBase58())).toEqual([merchant.toBase58(), findMerchantPda(merchant).toBase58(), "11111111111111111111111111111111"]);
+    expect(register.data).toEqual(instructionDiscriminator("register_merchant"));
+    const active = buildSetMerchantActive({ admin: wallet, merchant, active: true, recentBlockhash: blockhash }).transaction.instructions[0];
+    expect(active.keys.map((key) => key.pubkey.toBase58())).toEqual([wallet.toBase58(), findPoolPda().toBase58(), merchant.toBase58(), findMerchantPda(merchant).toBase58()]);
+    expect(active.data).toEqual(Buffer.concat([instructionDiscriminator("set_merchant_active"), Buffer.from([1])]));
+    const limit = buildSetCreditLimit({ admin: wallet, customer: merchant, newLimit: 99n, recentBlockhash: blockhash }).transaction.instructions[0];
+    expect(limit.keys.map((key) => key.pubkey.toBase58())).toEqual([wallet.toBase58(), findPoolPda().toBase58(), merchant.toBase58(), findCreditPda(merchant).toBase58()]);
+    expect(limit.data).toEqual(Buffer.concat([instructionDiscriminator("set_credit_limit"), Buffer.from("6300000000000000", "hex")]));
   });
 });

@@ -109,3 +109,23 @@ The discriminators and account order were taken from the PR 3 Rust source.
 Check them against the IDL once it is published.
 
 Run the IDL check script with `npx tsx`, passing the path to `bnpl_program.json`.
+
+## Devnet setup
+
+Set `RPC_URL` to a devnet URL.
+
+Set `PROGRAM_ID`, `POOL_ADDRESS`, and `SETTLEMENT_MINT` from the deployed program setup.
+
+Set `ADMIN_KEYPAIR` to a local keypair file path. Never commit that file.
+
+Run `npx tsx scripts/admin.ts init-pool 259200 0`.
+
+Run `npx tsx scripts/admin.ts activate-merchant MERCHANT_WALLET`.
+
+Run `npx tsx scripts/admin.ts set-limit CUSTOMER_WALLET 1000000`.
+
+Run `npx tsx scripts/admin.ts deposit 1000000`.
+
+Run `npx tsx scripts/admin.ts status`.
+
+The admin script refuses mainnet URLs and never prints the secret key.

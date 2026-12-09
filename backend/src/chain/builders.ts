@@ -6,6 +6,12 @@ import { findAssociatedTokenAddress, findCreditPda, findMerchantPda, findPoolPda
 export interface UnsignedTransaction { transaction: Transaction; purchaseId?: Uint8Array; }
 export interface AuthorizePurchaseArgs { customer: PublicKey; merchant: PublicKey; settlementMint: PublicKey; amount: bigint; recentBlockhash: string; reference?: PublicKey; purchaseId?: Uint8Array; programId?: PublicKey; }
 export interface RepayPurchaseArgs { customer: PublicKey; settlementMint: PublicKey; amount: bigint; purchaseId: Uint8Array; recentBlockhash: string; programId?: PublicKey; }
+export interface InitializePoolArgs { admin: PublicKey; settlementMint: PublicKey; repaymentPeriodSeconds: bigint; minimumLiquidityReserve: bigint; recentBlockhash: string; programId?: PublicKey; }
+export interface DepositLiquidityArgs { provider: PublicKey; settlementMint: PublicKey; amount: bigint; recentBlockhash: string; programId?: PublicKey; }
+export interface WithdrawLiquidityArgs { admin: PublicKey; settlementMint: PublicKey; amount: bigint; recentBlockhash: string; programId?: PublicKey; }
+export interface RegisterMerchantArgs { merchant: PublicKey; recentBlockhash: string; programId?: PublicKey; }
+export interface SetMerchantActiveArgs { admin: PublicKey; merchant: PublicKey; active: boolean; recentBlockhash: string; programId?: PublicKey; }
+export interface SetCreditLimitArgs { admin: PublicKey; customer: PublicKey; newLimit: bigint; recentBlockhash: string; programId?: PublicKey; }
 
 const U64_MAX = 18_446_744_073_709_551_615n;
 const MOCK_BLOCKHASH = new PublicKey("SysvarRecentB1ockHashes11111111111111111111").toBase58();
@@ -45,3 +51,42 @@ export function buildRepayPurchase(args: RepayPurchaseArgs): UnsignedTransaction
 
 export function deriveMerchantTokenAccount(merchant: PublicKey, settlementMint: PublicKey) { return findAssociatedTokenAddress(merchant, settlementMint); }
 export function validateMerchantTokenAccount(merchantTokenAccount: PublicKey, merchant: PublicKey, settlementMint: PublicKey) { return merchantTokenAccount.equals(deriveMerchantTokenAccount(merchant, settlementMint)); }
+
+export function buildInitializePool(args: InitializePoolArgs): UnsignedTransaction {
+  const programId = args.programId ?? new PublicKey(PROGRAM_ID);
+  const pool = findPoolPda(programId);
+  const keys = [account(args.admin, true, true), account(pool, false, true), account(args.settlementMint), account(findVaultAta(args.settlementMint, programId), false, true), account(SystemProgram.programId), account(TOKEN_PROGRAM_ID), account(new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"))];
+  const seconds = Buffer.alloc(8); seconds.writeBigInt64LE(args.repaymentPeriodSeconds);
+  const instructionData = data("initialize_pool", Buffer.concat([seconds, u64(args.minimumLiquidityReserve)]));
+  return { transaction: baseTransaction(args.admin, args.recentBlockhash).add(new TransactionInstruction({ programId, keys, data: instructionData })) };
+}
+
+export function buildDepositLiquidity(args: DepositLiquidityArgs): UnsignedTransaction {
+  const programId = args.programId ?? new PublicKey(PROGRAM_ID);
+  const keys = [account(args.provider, true), account(findPoolPda(programId)), account(findVaultAta(args.settlementMint, programId), false, true), account(findAssociatedTokenAddress(args.provider, args.settlementMint), false, true), account(args.settlementMint), account(TOKEN_PROGRAM_ID)];
+  return { transaction: baseTransaction(args.provider, args.recentBlockhash).add(new TransactionInstruction({ programId, keys, data: data("deposit_liquidity", u64(args.amount)) })) };
+}
+
+export function buildWithdrawLiquidity(args: WithdrawLiquidityArgs): UnsignedTransaction {
+  const programId = args.programId ?? new PublicKey(PROGRAM_ID);
+  const keys = [account(args.admin, true), account(findPoolPda(programId)), account(findVaultAta(args.settlementMint, programId), false, true), account(findAssociatedTokenAddress(args.admin, args.settlementMint), false, true), account(args.settlementMint), account(TOKEN_PROGRAM_ID)];
+  return { transaction: baseTransaction(args.admin, args.recentBlockhash).add(new TransactionInstruction({ programId, keys, data: data("withdraw_liquidity", u64(args.amount)) })) };
+}
+
+export function buildRegisterMerchant(args: RegisterMerchantArgs): UnsignedTransaction {
+  const programId = args.programId ?? new PublicKey(PROGRAM_ID);
+  const keys = [account(args.merchant, true, true), account(findMerchantPda(args.merchant, programId), false, true), account(SystemProgram.programId)];
+  return { transaction: baseTransaction(args.merchant, args.recentBlockhash).add(new TransactionInstruction({ programId, keys, data: data("register_merchant") })) };
+}
+
+export function buildSetMerchantActive(args: SetMerchantActiveArgs): UnsignedTransaction {
+  const programId = args.programId ?? new PublicKey(PROGRAM_ID);
+  const keys = [account(args.admin, true), account(findPoolPda(programId)), account(args.merchant), account(findMerchantPda(args.merchant, programId), false, true)];
+  return { transaction: baseTransaction(args.admin, args.recentBlockhash).add(new TransactionInstruction({ programId, keys, data: data("set_merchant_active", Buffer.from([args.active ? 1 : 0])) })) };
+}
+
+export function buildSetCreditLimit(args: SetCreditLimitArgs): UnsignedTransaction {
+  const programId = args.programId ?? new PublicKey(PROGRAM_ID);
+  const keys = [account(args.admin, true), account(findPoolPda(programId)), account(args.customer), account(findCreditPda(args.customer, programId), false, true)];
+  return { transaction: baseTransaction(args.admin, args.recentBlockhash).add(new TransactionInstruction({ programId, keys, data: data("set_credit_limit", u64(args.newLimit)) })) };
+}
