@@ -7,4 +7,8 @@ describe("environment defaults", () => {
     expect(env.DB_PATH).toBe("purchases.sqlite");
     expect(env.PENDING_ORDER_TTL_SECONDS).toBe(900);
   });
+
+  it("requires a merchant wallet in real mode", () => {
+    expect(() => loadEnv({ RPC_URL: "https://api.devnet.solana.com", PROGRAM_ID: "program", POOL_ADDRESS: "pool", SETTLEMENT_MINT: "mint", CHAIN_MODE: "real" })).toThrow("MERCHANT_WALLET");
+  });
 });

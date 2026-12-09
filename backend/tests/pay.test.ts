@@ -2,6 +2,8 @@ import { PublicKey } from "@solana/web3.js";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../src/server.js";
+import { MockChainReader } from "../src/chain/reader.js";
+import { vi } from "vitest";
 
 const account = new PublicKey("11111111111111111111111111111111").toBase58();
 
@@ -31,6 +33,14 @@ describe("Solana Pay request", () => {
   it("rejects an unknown merchant", async () => {
     const response = await request(createApp()).get("/pay/unknown");
     expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe("MERCHANT_NOT_REGISTERED");
+  });
+
+  it("refuses an unregistered merchant account", async () => {
+    const reader = new MockChainReader();
+    vi.spyOn(reader, "getMerchantAccount").mockResolvedValue(null);
+    const response = await request(createApp({ chainReader: reader })).post("/pay/demo-merchant").query({ amount: 10, reference: "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ" }).send({ account });
+    expect(response.status).toBe(422);
     expect(response.body.error.code).toBe("MERCHANT_NOT_REGISTERED");
   });
 

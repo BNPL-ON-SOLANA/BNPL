@@ -16,6 +16,7 @@ createApp({
   chainMode: env.CHAIN_MODE,
   programId,
   connection,
+  merchantWallet: env.MERCHANT_WALLET ? new PublicKey(env.MERCHANT_WALLET) : undefined,
 }).listen(env.PORT, () => {
   console.log(`Backend listening on port ${env.PORT}`);
 });

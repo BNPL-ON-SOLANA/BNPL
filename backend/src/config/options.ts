@@ -14,4 +14,5 @@ export interface BackendOptions {
   pendingOrderGraceSeconds?: number;
   programId?: PublicKey;
   connection?: Connection;
+  merchantWallet?: PublicKey;
 }

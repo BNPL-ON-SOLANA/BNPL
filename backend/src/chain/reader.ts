@@ -32,7 +32,7 @@ export class MockChainReader implements ChainReader {
   }
   async getVaultBalance() { return this.vaultBalance; }
   async getPoolConfig() { return { admin: "11111111111111111111111111111111", settlement_mint: "11111111111111111111111111111111", vault_token_account: "11111111111111111111111111111111", repayment_period_seconds: 30n * 24n * 60n * 60n, minimum_liquidity_reserve: 0n, bump: 0 }; }
-  async getMerchantAccount(_merchant: PublicKey) { return { owner: "11111111111111111111111111111111", active: true, bump: 0 }; }
+  async getMerchantAccount(_merchant: PublicKey): Promise<MerchantAccount | null> { return { owner: "11111111111111111111111111111111", active: true, bump: 0 }; }
   async confirmPurchase(_signature: string, order: PendingOrder): Promise<PurchaseState> {
     const customer = order.customer;
     this.usedCreditByCustomer.set(customer, (this.usedCreditByCustomer.get(customer) ?? this.credit?.used_credit ?? 0n) + BigInt(order.amount));

@@ -27,7 +27,7 @@ function parsePublicKey(value: string, field: string): PublicKey {
 }
 
 export function createPayRouter(options: BackendOptions = {}) {
-  const merchantService = new MerchantService();
+  const merchantService = new MerchantService(options.merchantWallet);
   const chainReader = options.chainReader ?? new MockChainReader();
   const store = options.store ?? new SqlitePurchaseStore(":memory:", options.pendingOrderTtlSeconds ?? 900, options.pendingOrderGraceSeconds ?? 3600);
   const settlementMint = options.settlementMint ?? new PublicKey("11111111111111111111111111111111");
@@ -67,6 +67,8 @@ payRouter.post("/pay/:merchantId", async (request, response, next) => {
     const customer = parsePublicKey(parsedBody.data.account, "account");
     const reference = parsePublicKey(parsedQuery.data.reference, "reference");
     if (reference.equals(customer)) throw new ApiError(400, "INVALID_REFERENCE", "reference must differ from account");
+    const merchantAccount = await chainReader.getMerchantAccount(merchant.wallet);
+    if (!merchantAccount?.active) throw new ApiError(422, "MERCHANT_NOT_REGISTERED", "Merchant is not registered or active");
     const decision = await advisoryCreditCheck(chainReader, customer, merchant.wallet, BigInt(parsedQuery.data.amount));
     if (!decision.allowed) {
       throw new ApiError(422, decision.reason, `Advisory credit check refused: ${decision.reason}`);
