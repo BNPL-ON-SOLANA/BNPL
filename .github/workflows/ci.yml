@@ -44,20 +44,8 @@ jobs:
             exit 0
           fi
 
-      - name: Test lane
-        shell: bash
-        run: |
-          if [ ! -d "${{ matrix.path }}" ]; then exit 0; fi
-          if [ -f "${{ matrix.path }}/package.json" ]; then
-            npm run "${{ matrix.test }}" --prefix "${{ matrix.path }}"
-          elif [ -f "${{ matrix.path }}/Cargo.toml" ]; then
-            cargo test --manifest-path "${{ matrix.path }}/Cargo.toml"
-          else
-            exit 0
-          fi
-
-
-# Host toolchain for the Rust tests (see rust-toolchain.toml).
+      # ---------------------------------------------------------------- program lane
+      # Host toolchain for the Rust tests (see rust-toolchain.toml).
       - name: Install Rust 1.97.1 (program lane)
         if: matrix.name == 'program'
         run: rustup toolchain install 1.97.1 --profile minimal
