@@ -17,3 +17,6 @@ Anchor.toml.local
 *.tsbuildinfo
 .DS_Store
 BNPL on Solana Pay Team Roles and Build Plan.pdf
+package-lock.json
+next-env.d.ts
+.surfpool/

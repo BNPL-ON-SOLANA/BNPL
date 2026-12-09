@@ -1,80 +1,136 @@
-use crate::{errors::BnplError, state::*, PURCHASE_SEED, VAULT_AUTHORITY_SEED};
+use crate::{errors::BnplError, state::*, CREDIT_SEED, MERCHANT_SEED, POOL_SEED, PURCHASE_SEED};
 use anchor_lang::prelude::*;
-use anchor_spl::token::{self, Token, TokenAccount, Transfer};
+use anchor_spl::token::{self, Mint, Token, TokenAccount, TransferChecked};
 
 #[derive(Accounts)]
-#[instruction(id: u64)]
+#[instruction(amount: u64, purchase_id: [u8; 16])]
 pub struct AuthorizePurchase<'info> {
     #[account(mut)]
     pub customer: Signer<'info>,
-    pub pool: Account<'info, PoolConfig>,
-    #[account(mut, has_one = pool, constraint = credit_account.owner == customer.key() @ BnplError::Unauthorized)]
-    pub credit_account: Account<'info, CustomerCreditAccount>,
-    /// CHECK: Constrained to the configured PDA; it is the vault token authority.
-    #[account(seeds = [VAULT_AUTHORITY_SEED, pool.key().as_ref()], bump = pool.vault_authority_bump)]
-    pub vault_authority: UncheckedAccount<'info>,
-    #[account(mut, address = pool.vault, constraint = vault.mint == pool.settlement_mint @ BnplError::InvalidSettlementAccount)]
-    pub vault: Account<'info, TokenAccount>,
-    #[account(has_one = pool)]
-    pub merchant: Account<'info, MerchantAccount>,
-    #[account(mut, address = merchant.settlement_account @ BnplError::InvalidSettlementAccount)]
-    pub merchant_destination: Account<'info, TokenAccount>,
-    #[account(init, payer = customer, space = PurchaseRecord::SPACE, seeds = [PURCHASE_SEED, credit_account.key().as_ref(), &id.to_le_bytes()], bump)]
-    pub purchase: Account<'info, PurchaseRecord>,
-    pub token_program: Program<'info, Token>,
+    #[account(seeds = [POOL_SEED], bump = pool_config.bump)]
+    pub pool_config: Account<'info, PoolConfig>,
+    #[account(
+        mut,
+        seeds = [CREDIT_SEED, customer.key().as_ref()],
+        bump = customer_credit.bump,
+        constraint = customer_credit.owner == customer.key() @ BnplError::WrongCustomer
+    )]
+    pub customer_credit: Account<'info, CustomerCreditAccount>,
+    /// CHECK: Merchant wallet; its identity is enforced through the merchant PDA below.
+    pub merchant: UncheckedAccount<'info>,
+    /// CHECK: Seeds are enforced here and the data is deserialised by hand in the handler,
+    /// so an unregistered merchant is refused with MerchantNotRegistered (REQ-28).
+    #[account(seeds = [MERCHANT_SEED, merchant.key().as_ref()], bump)]
+    pub merchant_account: UncheckedAccount<'info>,
+    // init_if_needed so a reused purchase id reaches the handler and fails with the
+    // named DuplicatePurchase error (REQ-41).
+    #[account(
+        init_if_needed,
+        payer = customer,
+        space = PurchaseRecord::SPACE,
+        seeds = [PURCHASE_SEED, customer.key().as_ref(), purchase_id.as_ref()],
+        bump
+    )]
+    pub purchase_record: Account<'info, PurchaseRecord>,
+    #[account(mut, address = pool_config.vault_token_account @ BnplError::InvalidTokenAccount)]
+    pub vault_token_account: Account<'info, TokenAccount>,
+    #[account(
+        mut,
+        constraint = merchant_token_account.mint == pool_config.settlement_mint @ BnplError::InvalidSettlementAccount,
+        constraint = merchant_token_account.owner == merchant.key() @ BnplError::InvalidSettlementAccount
+    )]
+    pub merchant_token_account: Account<'info, TokenAccount>,
+    #[account(address = pool_config.settlement_mint @ BnplError::InvalidTokenAccount)]
+    pub settlement_mint: Account<'info, Mint>,
+    pub clock: Sysvar<'info, Clock>,
     pub system_program: Program<'info, System>,
+    pub token_program: Program<'info, Token>,
+}
+
+fn require_active_merchant(info: &AccountInfo, wallet: &Pubkey) -> Result<()> {
+    require!(
+        info.owner == &crate::ID && info.data_len() > 0,
+        BnplError::MerchantNotRegistered
+    );
+    let data = info.try_borrow_data()?;
+    let merchant = MerchantAccount::try_deserialize(&mut &data[..])
+        .map_err(|_| error!(BnplError::MerchantNotRegistered))?;
+    require!(
+        merchant.owner == *wallet && merchant.active,
+        BnplError::MerchantNotRegistered
+    );
+    Ok(())
 }
 
 pub fn authorize_purchase(
     ctx: Context<AuthorizePurchase>,
-    id: u64,
     amount: u64,
-    term_seconds: i64,
+    purchase_id: [u8; 16],
 ) -> Result<()> {
-    require!(amount > 0, BnplError::InvalidAmount);
-    require!(term_seconds > 0, BnplError::InvalidDueDate);
-
-    let credit = &mut ctx.accounts.credit_account;
-    let new_used = credit
-        .used_amount
-        .checked_add(amount)
-        .ok_or(BnplError::MathOverflow)?;
-    require!(new_used <= credit.limit, BnplError::CreditLimitExceeded);
-
-    let now = Clock::get()?.unix_timestamp;
-    let due_date = now
-        .checked_add(term_seconds)
-        .ok_or(BnplError::MathOverflow)?;
-
-    let pool_key = ctx.accounts.pool.key();
-    let authority_seeds: &[&[u8]] = &[
-        VAULT_AUTHORITY_SEED,
-        pool_key.as_ref(),
-        &[ctx.accounts.pool.vault_authority_bump],
-    ];
-    token::transfer(
-        CpiContext::new_with_signer(
-            ctx.accounts.token_program.key(),
-            Transfer {
-                from: ctx.accounts.vault.to_account_info(),
-                to: ctx.accounts.merchant_destination.to_account_info(),
-                authority: ctx.accounts.vault_authority.to_account_info(),
-            },
-            &[authority_seeds],
-        ),
-        amount,
+    require!(amount > 0, BnplError::InvalidPurchaseAmount);
+    require!(
+        ctx.accounts.purchase_record.customer == Pubkey::default(),
+        BnplError::DuplicatePurchase
+    );
+    // Due-date enforcement: a customer with an overdue purchase cannot borrow more.
+    require!(
+        ctx.accounts.customer_credit.overdue_count == 0,
+        BnplError::CustomerHasOverduePurchase
+    );
+    require_active_merchant(
+        &ctx.accounts.merchant_account.to_account_info(),
+        &ctx.accounts.merchant.key(),
     )?;
 
-    credit.used_amount = new_used;
-    let purchase = &mut ctx.accounts.purchase;
-    purchase.pool = pool_key;
-    purchase.credit_account = credit.key();
+    let credit = &mut ctx.accounts.customer_credit;
+    let available = credit
+        .credit_limit
+        .checked_sub(credit.used_credit)
+        .ok_or(BnplError::MathOverflow)?;
+    require!(amount <= available, BnplError::CreditLimitExceeded);
+    require!(
+        amount <= ctx.accounts.vault_token_account.amount,
+        BnplError::InsufficientVaultLiquidity
+    );
+
+    let due_at = ctx
+        .accounts
+        .clock
+        .unix_timestamp
+        .checked_add(ctx.accounts.pool_config.repayment_period_seconds)
+        .ok_or(BnplError::MathOverflow)?;
+
+    credit.used_credit = credit
+        .used_credit
+        .checked_add(amount)
+        .ok_or(BnplError::MathOverflow)?;
+
+    let purchase = &mut ctx.accounts.purchase_record;
+    purchase.customer = ctx.accounts.customer.key();
     purchase.merchant = ctx.accounts.merchant.key();
-    purchase.id = id;
-    purchase.amount = amount;
-    purchase.repaid_amount = 0;
-    purchase.due_date = due_date;
-    purchase.status = PURCHASE_ACTIVE;
-    purchase.bump = ctx.bumps.purchase;
-    Ok(())
+    purchase.purchase_id = purchase_id;
+    purchase.original_amount = amount;
+    purchase.outstanding_debt = amount;
+    purchase.amount_repaid = 0;
+    purchase.due_at = due_at;
+    purchase.status = PurchaseStatus::Outstanding;
+    purchase.bump = ctx.bumps.purchase_record;
+
+    // Same transaction as the state changes above: if this transfer fails, they roll back.
+    let bump = [ctx.accounts.pool_config.bump];
+    let signer_seeds: &[&[u8]] = &[POOL_SEED, &bump];
+    token::transfer_checked(
+        CpiContext::new_with_signer(
+            ctx.accounts.token_program.key(),
+            TransferChecked {
+                from: ctx.accounts.vault_token_account.to_account_info(),
+                mint: ctx.accounts.settlement_mint.to_account_info(),
+                to: ctx.accounts.merchant_token_account.to_account_info(),
+                authority: ctx.accounts.pool_config.to_account_info(),
+            },
+            &[signer_seeds],
+        ),
+        amount,
+        ctx.accounts.settlement_mint.decimals,
+    )
 }

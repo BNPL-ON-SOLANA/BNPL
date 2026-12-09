@@ -1,31 +1,31 @@
-//! Brute-force test suite for `bnpl_program`, run against the real compiled
-//! SBF binary inside LiteSVM (no validator needed).
+//! Brute-force test suite for `bnpl_program`, run against the real compiled SBF binary
+//! inside LiteSVM (no validator needed).
 //!
 //!   anchor build            # produces target/deploy/bnpl_program.so
 //!   cargo test -p bnpl_program --test brute
 //!
 //! Override the binary location with BNPL_SO=/path/to/bnpl_program.so.
 //!
-//! Layout of this file
+//! Layout
 //!   1. harness (accounts, token helpers, tx sending, raw state decoders)
-//!   2. deterministic unit/negative tests, one per instruction and constraint
-//!   3. a model-based fuzzer that replays thousands of random operations,
-//!      predicts success/failure and every balance from a pure-Rust model, and
-//!      compares against the chain after every single transaction.
+//!   2. spec tests: one per TC-01..TC-35 of the Capstone spec (names carry TC/REQ ids)
+//!   3. due-date enforcement and merchant-approval tests (additions to the spec)
+//!   4. a model-based fuzzer that predicts success/failure and every balance from a
+//!      pure-Rust model and reconciles against the chain after every transaction.
 
 use anchor_lang::{
     prelude::Pubkey,
     solana_program::{
-        clock::Clock,
-        instruction::Instruction,
-        program_option::COption,
-        program_pack::Pack,
+        clock::Clock, instruction::Instruction, program_option::COption, program_pack::Pack,
     },
     system_program, InstructionData, ToAccountMetas,
 };
-use anchor_spl::token::spl_token::{
-    self,
-    state::{Account as TokAcc, AccountState, Mint},
+use anchor_spl::{
+    associated_token::get_associated_token_address,
+    token::spl_token::{
+        self,
+        state::{Account as TokAcc, AccountState, Mint},
+    },
 };
 use bnpl_program::{accounts, instruction};
 use litesvm::LiteSVM;
@@ -35,37 +35,50 @@ use solana_signer::Signer;
 use solana_transaction::Transaction;
 
 // ───────────────────────────── error codes ──────────────────────────────
-// BnplError starts at 6000, in declaration order.
-const UNAUTHORIZED: u32 = 6000;
-const INVALID_AMOUNT: u32 = 6001;
-const CREDIT_LIMIT_EXCEEDED: u32 = 6002;
-const LIMIT_BELOW_DEBT: u32 = 6003;
-const MATH_OVERFLOW: u32 = 6004;
-const PURCHASE_NOT_ACTIVE: u32 = 6005;
-const REPAYMENT_EXCEEDS_DEBT: u32 = 6006;
-const REFUND_EXCEEDS_DEBT: u32 = 6007;
-const INVALID_SETTLEMENT_ACCOUNT: u32 = 6008;
-const PURCHASE_CREDIT_MISMATCH: u32 = 6009;
-const INVALID_DUE_DATE: u32 = 6010;
+// BnplError starts at 6000, in declaration order (spec errors first, additions last).
+const POOL_ALREADY_INITIALIZED: u32 = 6000;
+const INVALID_REPAYMENT_PERIOD: u32 = 6001;
+const CUSTOMER_ACCOUNT_ALREADY_EXISTS: u32 = 6002;
+const UNAUTHORIZED_CREDIT_LIMIT_UPDATE: u32 = 6003;
+const CREDIT_LIMIT_BELOW_USED_CREDIT: u32 = 6004;
+const MERCHANT_ACCOUNT_ALREADY_EXISTS: u32 = 6005;
+const INVALID_LIQUIDITY_AMOUNT: u32 = 6006;
+const UNAUTHORIZED_LIQUIDITY_WITHDRAWAL: u32 = 6007;
+const INSUFFICIENT_WITHDRAWABLE_LIQUIDITY: u32 = 6008;
+const INVALID_TOKEN_ACCOUNT: u32 = 6009;
+const INVALID_PURCHASE_AMOUNT: u32 = 6010;
+#[allow(dead_code)]
+const WRONG_CUSTOMER: u32 = 6011;
+const MERCHANT_NOT_REGISTERED: u32 = 6012;
+const CREDIT_LIMIT_EXCEEDED: u32 = 6013;
+const INSUFFICIENT_VAULT_LIQUIDITY: u32 = 6014;
+const INVALID_SETTLEMENT_ACCOUNT: u32 = 6015;
+const DUPLICATE_PURCHASE: u32 = 6016;
+#[allow(dead_code)]
+const WRONG_REPAYER: u32 = 6017;
+const INVALID_REPAYMENT_AMOUNT: u32 = 6018;
+const REPAYMENT_EXCEEDS_DEBT: u32 = 6019;
+const INVALID_CUSTOMER_TOKEN_ACCOUNT: u32 = 6020;
+const MATH_OVERFLOW: u32 = 6021;
+const UNAUTHORIZED_MERCHANT_UPDATE: u32 = 6022;
+const CUSTOMER_HAS_OVERDUE_PURCHASE: u32 = 6023;
+const PURCHASE_NOT_OUTSTANDING: u32 = 6024;
+const PURCHASE_NOT_OVERDUE: u32 = 6025;
 
 // Anchor framework error codes.
-const CONSTRAINT_HAS_ONE: u32 = 2001;
-const CONSTRAINT_ADDRESS: u32 = 2012;
 const CONSTRAINT_SEEDS: u32 = 2006;
+const CONSTRAINT_DUPLICATE_MUTABLE: u32 = 2040;
 const ACCOUNT_NOT_INITIALIZED: u32 = 3012;
 
-const ST_ACTIVE: u8 = 1;
-const ST_SETTLED: u8 = 2;
-const ST_REFUNDED: u8 = 3;
+const ST_OUTSTANDING: u8 = 0;
+const ST_REPAID: u8 = 1;
+const ST_OVERDUE: u8 = 2;
 
-// SPL token program custom error: insufficient funds.
-const SPL_INSUFFICIENT_FUNDS: u32 = 1;
+const PERIOD: i64 = 7 * 86_400; // default repayment period for tests
+const T0: i64 = 1_700_000_000; // default clock
 
 // ───────────────────────────── harness ──────────────────────────────────
 
-/// Locate the compiled program. Order: $BNPL_SO, then walk up from the crate
-/// directory looking for `target/deploy/bnpl_program.so`, so it works whether
-/// the crate sits at the workspace root or under `programs/<name>/`.
 fn so_path() -> String {
     if let Ok(p) = std::env::var("BNPL_SO") {
         return p;
@@ -87,40 +100,34 @@ fn so_path() -> String {
     );
 }
 
-fn rent_id() -> Pubkey {
-    "SysvarRent111111111111111111111111111111111".parse().unwrap()
+fn clock_id() -> Pubkey {
+    "SysvarC1ock11111111111111111111111111111111".parse().unwrap()
 }
-
-fn pid() -> Pubkey {
+fn program_id() -> Pubkey {
     bnpl_program::ID
 }
-
-fn pool_pda(admin: &Pubkey) -> Pubkey {
-    Pubkey::find_program_address(&[b"pool", admin.as_ref()], &pid()).0
+fn pool_pda() -> Pubkey {
+    Pubkey::find_program_address(&[b"pool"], &program_id()).0
 }
-fn vault_auth_pda(pool: &Pubkey) -> Pubkey {
-    Pubkey::find_program_address(&[b"vault-authority", pool.as_ref()], &pid()).0
+fn credit_pda(customer: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[b"credit", customer.as_ref()], &program_id()).0
 }
-fn vault_pda(pool: &Pubkey) -> Pubkey {
-    Pubkey::find_program_address(&[b"vault", pool.as_ref()], &pid()).0
+fn merchant_pda(wallet: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[b"merchant", wallet.as_ref()], &program_id()).0
 }
-fn credit_pda(pool: &Pubkey, customer: &Pubkey) -> Pubkey {
-    Pubkey::find_program_address(&[b"credit", pool.as_ref(), customer.as_ref()], &pid()).0
+fn purchase_pda(customer: &Pubkey, id: &[u8; 16]) -> Pubkey {
+    Pubkey::find_program_address(&[b"purchase", customer.as_ref(), id.as_ref()], &program_id()).0
 }
-fn merchant_pda(pool: &Pubkey, auth: &Pubkey) -> Pubkey {
-    Pubkey::find_program_address(&[b"merchant", pool.as_ref(), auth.as_ref()], &pid()).0
-}
-fn purchase_pda(credit: &Pubkey, id: u64) -> Pubkey {
-    Pubkey::find_program_address(&[b"purchase", credit.as_ref(), &id.to_le_bytes()], &pid()).0
+/// Deterministic 16-byte purchase id from a small number.
+fn pid(n: u64) -> [u8; 16] {
+    (n as u128).to_le_bytes()
 }
 
-/// A failed transaction, reduced to what the tests care about.
 #[derive(Debug, Clone)]
 struct Fail {
     custom: Option<u32>,
     text: String,
 }
-
 type Tx = Result<(), Fail>;
 
 fn parse_custom(s: &str) -> Option<u32> {
@@ -134,10 +141,9 @@ fn parse_custom(s: &str) -> Option<u32> {
 struct Actor {
     kp_bytes: [u8; 64],
     key: Pubkey,
-    /// Token account (customer source / merchant settlement / depositor source).
+    /// Token account of this wallet for the pool mint.
     ata: Pubkey,
 }
-
 impl Actor {
     fn kp(&self) -> Keypair {
         Keypair::try_from(&self.kp_bytes[..]).unwrap()
@@ -149,29 +155,32 @@ struct Env {
     admin: Keypair,
     mint: Pubkey,
     pool: Pubkey,
-    vault_auth: Pubkey,
     vault: Pubkey,
 }
 
 impl Env {
+    /// Fresh VM with the program loaded, the clock at T0 and an initialized pool.
     fn new() -> Env {
+        Env::with_pool(PERIOD, 0)
+    }
+    fn with_pool(period: i64, reserve: u64) -> Env {
+        let mut e = Env::bare();
+        e.init_pool_as_admin(period, reserve).expect("initialize_pool");
+        e
+    }
+    /// VM + mint + admin, but no pool yet.
+    fn bare() -> Env {
         let mut svm = LiteSVM::new();
-        svm.add_program_from_file(pid(), so_path())
+        svm.add_program_from_file(program_id(), so_path())
             .expect("failed to load the BNPL .so (see so_path)");
         let admin = Keypair::new();
         svm.airdrop(&admin.pubkey(), 100_000_000_000).unwrap();
         let mint = Pubkey::new_unique();
         put_mint(&mut svm, mint, admin.pubkey());
-        let pool = pool_pda(&admin.pubkey());
-        let mut e = Env {
-            svm,
-            vault_auth: vault_auth_pda(&pool),
-            vault: vault_pda(&pool),
-            pool,
-            mint,
-            admin,
-        };
-        e.init_pool().expect("initialize_pool");
+        let pool = pool_pda();
+        let vault = get_associated_token_address(&pool, &mint);
+        let mut e = Env { svm, admin, mint, pool, vault };
+        e.set_clock(T0);
         e
     }
 
@@ -212,192 +221,6 @@ impl Env {
     fn vault_balance(&self) -> u64 {
         self.token_balance(&self.vault)
     }
-
-    // ── instruction builders ────────────────────────────────────────────
-    fn init_pool(&mut self) -> Tx {
-        let ix = Instruction {
-            program_id: pid(),
-            accounts: accounts::InitializePool {
-                admin: self.admin.pubkey(),
-                settlement_mint: self.mint,
-                pool: self.pool,
-                vault_authority: self.vault_auth,
-                vault: self.vault,
-                token_program: spl_token::ID,
-                system_program: system_program::ID,
-                rent: rent_id(),
-            }
-            .to_account_metas(None),
-            data: instruction::InitializePool {}.data(),
-        };
-        let admin = self.admin.insecure_clone();
-        self.send(ix, &[&admin])
-    }
-
-    fn create_credit(&mut self, c: &Actor) -> Tx {
-        let ix = Instruction {
-            program_id: pid(),
-            accounts: accounts::CreateCustomerCreditAccount {
-                customer: c.key,
-                pool: self.pool,
-                credit_account: credit_pda(&self.pool, &c.key),
-                system_program: system_program::ID,
-            }
-            .to_account_metas(None),
-            data: instruction::CreateCustomerCreditAccount {}.data(),
-        };
-        self.send(ix, &[&c.kp()])
-    }
-
-    fn set_limit_ix(&self, admin: &Pubkey, pool: Pubkey, credit: Pubkey, limit: u64) -> Instruction {
-        Instruction {
-            program_id: pid(),
-            accounts: accounts::SetCreditLimit { admin: *admin, pool, credit_account: credit }
-                .to_account_metas(None),
-            data: instruction::SetCreditLimit { limit }.data(),
-        }
-    }
-    fn set_limit(&mut self, c: &Actor, limit: u64) -> Tx {
-        let ix = self.set_limit_ix(&self.admin.pubkey(), self.pool, credit_pda(&self.pool, &c.key), limit);
-        let admin = self.admin.insecure_clone();
-        self.send(ix, &[&admin])
-    }
-
-    fn register_merchant(&mut self, m: &Actor) -> Tx {
-        self.register_merchant_with(m, m.ata)
-    }
-    fn register_merchant_with(&mut self, m: &Actor, settlement: Pubkey) -> Tx {
-        let ix = Instruction {
-            program_id: pid(),
-            accounts: accounts::RegisterMerchant {
-                merchant_authority: m.key,
-                pool: self.pool,
-                settlement_account: settlement,
-                merchant: merchant_pda(&self.pool, &m.key),
-                system_program: system_program::ID,
-            }
-            .to_account_metas(None),
-            data: instruction::RegisterMerchant {}.data(),
-        };
-        self.send(ix, &[&m.kp()])
-    }
-
-    fn authorize_ix(&self, c: &Actor, m: &Actor, id: u64, amount: u64, term: i64) -> Instruction {
-        let credit = credit_pda(&self.pool, &c.key);
-        Instruction {
-            program_id: pid(),
-            accounts: accounts::AuthorizePurchase {
-                customer: c.key,
-                pool: self.pool,
-                credit_account: credit,
-                vault_authority: self.vault_auth,
-                vault: self.vault,
-                merchant: merchant_pda(&self.pool, &m.key),
-                merchant_destination: m.ata,
-                purchase: purchase_pda(&credit, id),
-                token_program: spl_token::ID,
-                system_program: system_program::ID,
-            }
-            .to_account_metas(None),
-            data: instruction::AuthorizePurchase { id, amount, term }.data(),
-        }
-    }
-    fn authorize(&mut self, c: &Actor, m: &Actor, id: u64, amount: u64, term: i64) -> Tx {
-        let ix = self.authorize_ix(c, m, id, amount, term);
-        self.send(ix, &[&c.kp()])
-    }
-
-    fn repay_ix(&self, c: &Actor, purchase_owner: &Actor, id: u64, amount: u64) -> Instruction {
-        let credit = credit_pda(&self.pool, &c.key);
-        let pcredit = credit_pda(&self.pool, &purchase_owner.key);
-        Instruction {
-            program_id: pid(),
-            accounts: accounts::Repay {
-                customer: c.key,
-                pool: self.pool,
-                credit_account: credit,
-                purchase: purchase_pda(&pcredit, id),
-                customer_source: c.ata,
-                vault: self.vault,
-                token_program: spl_token::ID,
-            }
-            .to_account_metas(None),
-            data: instruction::Repay { amount }.data(),
-        }
-    }
-    fn repay(&mut self, c: &Actor, id: u64, amount: u64) -> Tx {
-        let ix = self.repay_ix(c, c, id, amount);
-        self.send(ix, &[&c.kp()])
-    }
-
-    fn refund_ix(&self, m: &Actor, c: &Actor, id: u64, amount: Option<u64>) -> Instruction {
-        let credit = credit_pda(&self.pool, &c.key);
-        let metas = accounts::RefundPurchase {
-            merchant_authority: m.key,
-            pool: self.pool,
-            credit_account: credit,
-            purchase: purchase_pda(&credit, id),
-            merchant: merchant_pda(&self.pool, &m.key),
-            merchant_source: m.ata,
-            vault: self.vault,
-            token_program: spl_token::ID,
-        }
-        .to_account_metas(None);
-        let data = match amount {
-            Some(amount) => instruction::RefundPurchase { amount }.data(),
-            None => instruction::CancelPurchase {}.data(),
-        };
-        Instruction { program_id: pid(), accounts: metas, data }
-    }
-    fn refund(&mut self, m: &Actor, c: &Actor, id: u64, amount: u64) -> Tx {
-        let ix = self.refund_ix(m, c, id, Some(amount));
-        self.send(ix, &[&m.kp()])
-    }
-    fn cancel(&mut self, m: &Actor, c: &Actor, id: u64) -> Tx {
-        let ix = self.refund_ix(m, c, id, None);
-        self.send(ix, &[&m.kp()])
-    }
-
-    fn deposit_ix(&self, d: &Actor, amount: u64) -> Instruction {
-        Instruction {
-            program_id: pid(),
-            accounts: accounts::DepositLiquidity {
-                depositor: d.key,
-                pool: self.pool,
-                depositor_source: d.ata,
-                vault: self.vault,
-                token_program: spl_token::ID,
-            }
-            .to_account_metas(None),
-            data: instruction::DepositLiquidity { amount }.data(),
-        }
-    }
-    fn deposit(&mut self, d: &Actor, amount: u64) -> Tx {
-        let ix = self.deposit_ix(d, amount);
-        self.send(ix, &[&d.kp()])
-    }
-
-    fn withdraw_ix(&self, admin: &Pubkey, dest: Pubkey, amount: u64) -> Instruction {
-        Instruction {
-            program_id: pid(),
-            accounts: accounts::WithdrawLiquidity {
-                admin: *admin,
-                pool: self.pool,
-                vault_authority: self.vault_auth,
-                vault: self.vault,
-                destination: dest,
-                token_program: spl_token::ID,
-            }
-            .to_account_metas(None),
-            data: instruction::WithdrawLiquidity { amount }.data(),
-        }
-    }
-    fn withdraw(&mut self, dest: Pubkey, amount: u64) -> Tx {
-        let ix = self.withdraw_ix(&self.admin.pubkey(), dest, amount);
-        let admin = self.admin.insecure_clone();
-        self.send(ix, &[&admin])
-    }
-
     fn set_clock(&mut self, ts: i64) {
         let mut c: Clock = self.svm.get_sysvar();
         c.unix_timestamp = ts;
@@ -407,52 +230,301 @@ impl Env {
         self.svm.get_sysvar::<Clock>().unix_timestamp
     }
 
-    // ── raw state decoders (state structs are private to the crate) ─────
-    fn credit(&self, c: &Actor) -> CreditState {
-        let a = self
-            .svm
-            .get_account(&credit_pda(&self.pool, &c.key))
-            .expect("credit account missing");
-        let d = &a.data;
-        CreditState {
-            pool: Pubkey::try_from(&d[8..40]).unwrap(),
-            owner: Pubkey::try_from(&d[40..72]).unwrap(),
-            limit: u64::from_le_bytes(d[72..80].try_into().unwrap()),
-            used: u64::from_le_bytes(d[80..88].try_into().unwrap()),
+    // ── IX-01 initialize_pool ───────────────────────────────────────────
+    fn init_pool_ix(&self, admin: &Pubkey, mint: Pubkey, period: i64, reserve: u64) -> Instruction {
+        Instruction {
+            program_id: program_id(),
+            accounts: accounts::InitializePool {
+                admin: *admin,
+                pool_config: self.pool,
+                settlement_mint: mint,
+                vault_token_account: get_associated_token_address(&self.pool, &mint),
+                system_program: system_program::ID,
+                token_program: spl_token::ID,
+                associated_token_program: anchor_spl::associated_token::ID,
+            }
+            .to_account_metas(None),
+            data: instruction::InitializePool {
+                repayment_period_seconds: period,
+                minimum_liquidity_reserve: reserve,
+            }
+            .data(),
         }
     }
-    fn purchase(&self, c: &Actor, id: u64) -> Option<PurchaseState> {
-        let credit = credit_pda(&self.pool, &c.key);
-        let a = self.svm.get_account(&purchase_pda(&credit, id))?;
-        if a.data.len() < 138 {
+    fn init_pool_as_admin(&mut self, period: i64, reserve: u64) -> Tx {
+        let ix = self.init_pool_ix(&self.admin.pubkey(), self.mint, period, reserve);
+        let admin = self.admin.insecure_clone();
+        self.send(ix, &[&admin])
+    }
+
+    // ── IX-02 / IX-03 credit ────────────────────────────────────────────
+    fn create_credit(&mut self, c: &Actor) -> Tx {
+        let ix = Instruction {
+            program_id: program_id(),
+            accounts: accounts::CreateCustomerCredit {
+                customer: c.key,
+                customer_credit: credit_pda(&c.key),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: instruction::CreateCustomerCredit {}.data(),
+        };
+        self.send(ix, &[&c.kp()])
+    }
+    fn set_limit_ix(&self, signer: &Pubkey, customer: &Pubkey, new_limit: u64) -> Instruction {
+        Instruction {
+            program_id: program_id(),
+            accounts: accounts::SetCreditLimit {
+                admin: *signer,
+                pool_config: self.pool,
+                customer: *customer,
+                customer_credit: credit_pda(customer),
+            }
+            .to_account_metas(None),
+            data: instruction::SetCreditLimit { new_limit }.data(),
+        }
+    }
+    fn set_limit(&mut self, c: &Actor, new_limit: u64) -> Tx {
+        let ix = self.set_limit_ix(&self.admin.pubkey(), &c.key, new_limit);
+        let admin = self.admin.insecure_clone();
+        self.send(ix, &[&admin])
+    }
+
+    // ── IX-04 merchants ─────────────────────────────────────────────────
+    fn register_merchant(&mut self, m: &Actor) -> Tx {
+        let ix = Instruction {
+            program_id: program_id(),
+            accounts: accounts::RegisterMerchant {
+                merchant: m.key,
+                merchant_account: merchant_pda(&m.key),
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+            data: instruction::RegisterMerchant {}.data(),
+        };
+        self.send(ix, &[&m.kp()])
+    }
+    fn set_active_ix(&self, signer: &Pubkey, wallet: &Pubkey, active: bool) -> Instruction {
+        Instruction {
+            program_id: program_id(),
+            accounts: accounts::SetMerchantActive {
+                admin: *signer,
+                pool_config: self.pool,
+                merchant: *wallet,
+                merchant_account: merchant_pda(wallet),
+            }
+            .to_account_metas(None),
+            data: instruction::SetMerchantActive { active }.data(),
+        }
+    }
+    fn set_active(&mut self, m: &Actor, active: bool) -> Tx {
+        let ix = self.set_active_ix(&self.admin.pubkey(), &m.key, active);
+        let admin = self.admin.insecure_clone();
+        self.send(ix, &[&admin])
+    }
+    /// Merchant self-registers, then the admin approves.
+    fn onboard_merchant(&mut self, m: &Actor) {
+        ok(self.register_merchant(m));
+        ok(self.set_active(m, true));
+    }
+
+    // ── IX-05 liquidity ─────────────────────────────────────────────────
+    fn deposit_ix(&self, p: &Actor, amount: u64) -> Instruction {
+        Instruction {
+            program_id: program_id(),
+            accounts: accounts::DepositLiquidity {
+                provider: p.key,
+                pool_config: self.pool,
+                vault_token_account: self.vault,
+                provider_token_account: p.ata,
+                settlement_mint: self.mint,
+                token_program: spl_token::ID,
+            }
+            .to_account_metas(None),
+            data: instruction::DepositLiquidity { amount }.data(),
+        }
+    }
+    fn deposit(&mut self, p: &Actor, amount: u64) -> Tx {
+        let ix = self.deposit_ix(p, amount);
+        self.send(ix, &[&p.kp()])
+    }
+    fn withdraw_ix(&self, signer: &Pubkey, recipient: Pubkey, amount: u64) -> Instruction {
+        Instruction {
+            program_id: program_id(),
+            accounts: accounts::WithdrawLiquidity {
+                admin: *signer,
+                pool_config: self.pool,
+                vault_token_account: self.vault,
+                recipient_token_account: recipient,
+                settlement_mint: self.mint,
+                token_program: spl_token::ID,
+            }
+            .to_account_metas(None),
+            data: instruction::WithdrawLiquidity { amount }.data(),
+        }
+    }
+    /// Admin withdrawal to a token account owned by the admin.
+    fn withdraw(&mut self, recipient: Pubkey, amount: u64) -> Tx {
+        let ix = self.withdraw_ix(&self.admin.pubkey(), recipient, amount);
+        let admin = self.admin.insecure_clone();
+        self.send(ix, &[&admin])
+    }
+    /// A token account owned by the admin (valid withdrawal recipient).
+    fn admin_ata(&mut self) -> Pubkey {
+        let a = Pubkey::new_unique();
+        put_token(&mut self.svm, a, self.mint, self.admin.pubkey(), 0);
+        a
+    }
+
+    // ── IX-06 authorize_purchase ────────────────────────────────────────
+    fn authorize_ix(&self, c: &Actor, m: &Actor, id: [u8; 16], amount: u64) -> Instruction {
+        Instruction {
+            program_id: program_id(),
+            accounts: accounts::AuthorizePurchase {
+                customer: c.key,
+                pool_config: self.pool,
+                customer_credit: credit_pda(&c.key),
+                merchant: m.key,
+                merchant_account: merchant_pda(&m.key),
+                purchase_record: purchase_pda(&c.key, &id),
+                vault_token_account: self.vault,
+                merchant_token_account: m.ata,
+                settlement_mint: self.mint,
+                clock: clock_id(),
+                system_program: system_program::ID,
+                token_program: spl_token::ID,
+            }
+            .to_account_metas(None),
+            data: instruction::AuthorizePurchase { amount, purchase_id: id }.data(),
+        }
+    }
+    fn authorize(&mut self, c: &Actor, m: &Actor, id: [u8; 16], amount: u64) -> Tx {
+        let ix = self.authorize_ix(c, m, id, amount);
+        self.send(ix, &[&c.kp()])
+    }
+
+    // ── IX-07 repay_purchase ────────────────────────────────────────────
+    /// `signer` pays, using the credit/purchase PDAs of `owner`.
+    fn repay_ix(&self, signer: &Actor, owner: &Pubkey, id: [u8; 16], amount: u64) -> Instruction {
+        Instruction {
+            program_id: program_id(),
+            accounts: accounts::RepayPurchase {
+                customer: signer.key,
+                pool_config: self.pool,
+                customer_credit: credit_pda(owner),
+                purchase_record: purchase_pda(owner, &id),
+                customer_token_account: signer.ata,
+                vault_token_account: self.vault,
+                settlement_mint: self.mint,
+                token_program: spl_token::ID,
+            }
+            .to_account_metas(None),
+            data: instruction::RepayPurchase { amount, purchase_id: id }.data(),
+        }
+    }
+    fn repay(&mut self, c: &Actor, id: [u8; 16], amount: u64) -> Tx {
+        let ix = self.repay_ix(c, &c.key, id, amount);
+        self.send(ix, &[&c.kp()])
+    }
+
+    // ── mark_overdue (due-date enforcement) ─────────────────────────────
+    fn mark_overdue_ix(&self, caller: &Pubkey, customer: &Pubkey, id: [u8; 16]) -> Instruction {
+        Instruction {
+            program_id: program_id(),
+            accounts: accounts::MarkOverdue {
+                caller: *caller,
+                customer: *customer,
+                customer_credit: credit_pda(customer),
+                purchase_record: purchase_pda(customer, &id),
+                clock: clock_id(),
+            }
+            .to_account_metas(None),
+            data: instruction::MarkOverdue { purchase_id: id }.data(),
+        }
+    }
+    /// Anyone may call it; defaults to a random keeper wallet.
+    fn mark_overdue(&mut self, c: &Actor, id: [u8; 16]) -> Tx {
+        let keeper = Keypair::new();
+        self.fund_sol(&keeper.pubkey());
+        let ix = self.mark_overdue_ix(&keeper.pubkey(), &c.key, id);
+        self.send(ix, &[&keeper])
+    }
+
+    // ── raw state decoders (state structs are private to the crate) ─────
+    fn pool_state(&self) -> PoolState {
+        let a = self.svm.get_account(&self.pool).expect("pool missing");
+        let d = &a.data;
+        assert_eq!(d.len(), 121, "PoolConfig size");
+        PoolState {
+            admin: Pubkey::try_from(&d[8..40]).unwrap(),
+            mint: Pubkey::try_from(&d[40..72]).unwrap(),
+            vault: Pubkey::try_from(&d[72..104]).unwrap(),
+            period: i64::from_le_bytes(d[104..112].try_into().unwrap()),
+            reserve: u64::from_le_bytes(d[112..120].try_into().unwrap()),
+        }
+    }
+    fn credit(&self, c: &Actor) -> CreditState {
+        let a = self.svm.get_account(&credit_pda(&c.key)).expect("credit account missing");
+        let d = &a.data;
+        assert_eq!(d.len(), 61, "CustomerCreditAccount size");
+        CreditState {
+            owner: Pubkey::try_from(&d[8..40]).unwrap(),
+            limit: u64::from_le_bytes(d[40..48].try_into().unwrap()),
+            used: u64::from_le_bytes(d[48..56].try_into().unwrap()),
+            overdue: u32::from_le_bytes(d[56..60].try_into().unwrap()),
+        }
+    }
+    /// (owner, active)
+    fn merchant(&self, m: &Actor) -> Option<(Pubkey, bool)> {
+        let a = self.svm.get_account(&merchant_pda(&m.key))?;
+        if a.data.len() < 42 {
+            return None;
+        }
+        Some((Pubkey::try_from(&a.data[8..40]).unwrap(), a.data[40] == 1))
+    }
+    fn purchase(&self, c: &Actor, id: [u8; 16]) -> Option<PurchaseState> {
+        let a = self.svm.get_account(&purchase_pda(&c.key, &id))?;
+        if a.data.len() < 122 {
             return None;
         }
         let d = &a.data;
         Some(PurchaseState {
-            merchant: Pubkey::try_from(&d[72..104]).unwrap(),
-            id: u64::from_le_bytes(d[104..112].try_into().unwrap()),
-            amount: u64::from_le_bytes(d[112..120].try_into().unwrap()),
-            repaid: u64::from_le_bytes(d[120..128].try_into().unwrap()),
-            due: i64::from_le_bytes(d[128..136].try_into().unwrap()),
-            status: d[136],
+            customer: Pubkey::try_from(&d[8..40]).unwrap(),
+            merchant: Pubkey::try_from(&d[40..72]).unwrap(),
+            id: d[72..88].try_into().unwrap(),
+            original: u64::from_le_bytes(d[88..96].try_into().unwrap()),
+            outstanding: u64::from_le_bytes(d[96..104].try_into().unwrap()),
+            repaid: u64::from_le_bytes(d[104..112].try_into().unwrap()),
+            due_at: i64::from_le_bytes(d[112..120].try_into().unwrap()),
+            status: d[120],
         })
     }
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
+struct PoolState {
+    admin: Pubkey,
+    mint: Pubkey,
+    vault: Pubkey,
+    period: i64,
+    reserve: u64,
+}
+#[derive(Debug, PartialEq, Eq, Clone)]
 struct CreditState {
-    pool: Pubkey,
     owner: Pubkey,
     limit: u64,
     used: u64,
+    overdue: u32,
 }
 #[derive(Debug, PartialEq, Eq, Clone)]
 struct PurchaseState {
+    customer: Pubkey,
     merchant: Pubkey,
-    id: u64,
-    amount: u64,
+    id: [u8; 16],
+    original: u64,
+    outstanding: u64,
     repaid: u64,
-    due: i64,
+    due_at: i64,
     status: u8,
 }
 
@@ -482,7 +554,14 @@ fn put_mint(svm: &mut LiteSVM, key: Pubkey, auth: Pubkey) {
     .unwrap();
 }
 
-fn put_token(svm: &mut LiteSVM, key: Pubkey, mint: Pubkey, owner: Pubkey, amount: u64) {
+fn put_token_state(
+    svm: &mut LiteSVM,
+    key: Pubkey,
+    mint: Pubkey,
+    owner: Pubkey,
+    amount: u64,
+    state: AccountState,
+) {
     let mut data = vec![0u8; TokAcc::LEN];
     TokAcc::pack(
         TokAcc {
@@ -490,7 +569,7 @@ fn put_token(svm: &mut LiteSVM, key: Pubkey, mint: Pubkey, owner: Pubkey, amount
             owner,
             amount,
             delegate: COption::None,
-            state: AccountState::Initialized,
+            state,
             is_native: COption::None,
             delegated_amount: 0,
             close_authority: COption::None,
@@ -509,6 +588,9 @@ fn put_token(svm: &mut LiteSVM, key: Pubkey, mint: Pubkey, owner: Pubkey, amount
         },
     )
     .unwrap();
+}
+fn put_token(svm: &mut LiteSVM, key: Pubkey, mint: Pubkey, owner: Pubkey, amount: u64) {
+    put_token_state(svm, key, mint, owner, amount, AccountState::Initialized);
 }
 
 #[track_caller]
@@ -529,7 +611,7 @@ fn fails(r: Tx) {
     assert!(r.is_err(), "expected failure, but tx succeeded");
 }
 
-/// Env with one funded vault, one customer with a limit, one merchant.
+/// Pool with a funded vault, one customer with a limit, one *active* merchant.
 struct Scene {
     e: Env,
     cust: Actor,
@@ -545,173 +627,121 @@ fn scene(vault: u64, limit: u64) -> Scene {
     let merch = e.actor(1_000_000_000);
     ok(e.create_credit(&cust));
     ok(e.set_limit(&cust, limit));
-    ok(e.register_merchant(&merch));
+    e.onboard_merchant(&merch);
     Scene { e, cust, merch }
 }
 
-// ═════════════════════════ 1. initialize_pool ═══════════════════════════
+// SPL token program error: insufficient funds.
+const SPL_INSUFFICIENT_FUNDS: u32 = 1;
+
+fn bad_mint_account(e: &mut Env, owner: Pubkey, tokens: u64) -> Pubkey {
+    let bad_mint = Pubkey::new_unique();
+    put_mint(&mut e.svm, bad_mint, e.admin.pubkey());
+    let acct = Pubkey::new_unique();
+    put_token(&mut e.svm, acct, bad_mint, owner, tokens);
+    acct
+}
+
+// ═════════════════════════════ IX-01 initialize_pool ═════════════════════
 
 #[test]
-fn init_pool_sets_state_and_vault() {
-    let e = Env::new();
-    let a = e.svm.get_account(&e.pool).unwrap();
-    assert_eq!(a.owner, pid());
-    assert_eq!(a.data.len(), 107);
-    assert_eq!(Pubkey::try_from(&a.data[8..40]).unwrap(), e.admin.pubkey());
-    assert_eq!(Pubkey::try_from(&a.data[40..72]).unwrap(), e.mint);
-    assert_eq!(Pubkey::try_from(&a.data[72..104]).unwrap(), e.vault);
+fn tc01_req01_03_pool_stores_admin_mint_vault_period_and_reserve() {
+    let e = Env::with_pool(123_456, 777);
+    let p = e.pool_state();
+    assert_eq!(p.admin, e.admin.pubkey(), "REQ-01");
+    assert_eq!(p.mint, e.mint, "REQ-02");
+    assert_eq!(p.period, 123_456, "REQ-03");
+    assert_eq!(p.reserve, 777);
+    assert_eq!(p.vault, get_associated_token_address(&e.pool, &e.mint));
     let v = TokAcc::unpack(&e.svm.get_account(&e.vault).unwrap().data).unwrap();
-    assert_eq!(v.mint, e.mint);
-    assert_eq!(v.owner, e.vault_auth, "vault must be owned by the vault-authority PDA");
-    assert_eq!(v.amount, 0);
+    assert_eq!((v.mint, v.owner, v.amount), (e.mint, e.pool, 0), "vault is controlled by the pool PDA");
+    assert_eq!(e.svm.get_account(&e.pool).unwrap().owner, program_id());
 }
 
 #[test]
-fn init_pool_twice_fails() {
-    let mut e = Env::new();
-    fails(e.init_pool());
-}
-
-#[test]
-fn init_pool_wrong_pda_or_vault_fails() {
-    let mut e = Env::new();
+fn tc02_req19_second_initialization_is_rejected() {
+    let mut e = Env::with_pool(PERIOD, 5);
     let other = Keypair::new();
     e.fund_sol(&other.pubkey());
-    // other admin, but passing the original admin's pool PDA -> seeds mismatch
-    let ix = Instruction {
-        program_id: pid(),
-        accounts: accounts::InitializePool {
-            admin: other.pubkey(),
-            settlement_mint: e.mint,
-            pool: e.pool,
-            vault_authority: e.vault_auth,
-            vault: e.vault,
-            token_program: spl_token::ID,
-            system_program: system_program::ID,
-            rent: rent_id(),
-        }
-        .to_account_metas(None),
-        data: instruction::InitializePool {}.data(),
-    };
-    fails(e.send(ix, &[&other]));
+    let ix = e.init_pool_ix(&other.pubkey(), e.mint, 1, 0);
+    fails_with(e.send(ix, &[&other]), POOL_ALREADY_INITIALIZED);
+    fails_with(e.init_pool_as_admin(PERIOD, 5), POOL_ALREADY_INITIALIZED);
+    let p = e.pool_state();
+    assert_eq!((p.admin, p.period, p.reserve), (e.admin.pubkey(), PERIOD, 5), "pool untouched");
 }
 
 #[test]
-fn two_admins_have_independent_pools() {
-    let mut e = Env::new();
-    let admin2 = Keypair::new();
-    e.fund_sol(&admin2.pubkey());
-    let pool2 = pool_pda(&admin2.pubkey());
-    let ix = Instruction {
-        program_id: pid(),
-        accounts: accounts::InitializePool {
-            admin: admin2.pubkey(),
-            settlement_mint: e.mint,
-            pool: pool2,
-            vault_authority: vault_auth_pda(&pool2),
-            vault: vault_pda(&pool2),
-            token_program: spl_token::ID,
-            system_program: system_program::ID,
-            rent: rent_id(),
-        }
-        .to_account_metas(None),
-        data: instruction::InitializePool {}.data(),
-    };
-    ok(e.send(ix, &[&admin2]));
-    assert_ne!(pool2, e.pool);
+fn init_rejects_a_zero_or_negative_repayment_period_and_leaves_nothing_behind() {
+    let mut e = Env::bare();
+    fails_with(e.init_pool_as_admin(0, 0), INVALID_REPAYMENT_PERIOD);
+    fails_with(e.init_pool_as_admin(-1, 0), INVALID_REPAYMENT_PERIOD);
+    fails_with(e.init_pool_as_admin(i64::MIN, 0), INVALID_REPAYMENT_PERIOD);
+    assert!(e.svm.get_account(&e.pool).is_none(), "failed init must not create the pool");
+    ok(e.init_pool_as_admin(1, 0)); // minimum valid period
 }
 
-// ═══════════════════ 2. create_customer_credit_account ══════════════════
+#[test]
+fn init_survives_someone_pre_creating_the_vault_ata() {
+    // Anyone can create the pool PDA's associated token account before the pool
+    // exists. With a plain `init` that would block initialization forever.
+    let mut e = Env::bare();
+    put_token(&mut e.svm, e.vault, e.mint, e.pool, 0);
+    ok(e.init_pool_as_admin(PERIOD, 0));
+    assert_eq!(e.pool_state().vault, e.vault);
+}
 
 #[test]
-fn credit_account_starts_empty() {
+fn init_rejects_a_settlement_mint_that_is_not_a_mint() {
+    let mut e = Env::bare();
+    let not_a_mint = e.actor(0).ata; // a token account
+    let ix = e.init_pool_ix(&e.admin.pubkey(), not_a_mint, PERIOD, 0);
+    let admin = e.admin.insecure_clone();
+    fails(e.send(ix, &[&admin]));
+    assert!(e.svm.get_account(&e.pool).is_none());
+}
+
+// ═════════════════════ IX-02 create_customer_credit / IX-03 ══════════════
+
+#[test]
+fn tc03_req04_05_credit_account_has_owner_and_zero_used_credit() {
     let mut e = Env::new();
     let c = e.actor(0);
     ok(e.create_credit(&c));
-    let s = e.credit(&c);
-    assert_eq!((s.limit, s.used), (0, 0));
-    assert_eq!(s.owner, c.key);
-    assert_eq!(s.pool, e.pool);
+    assert_eq!(e.credit(&c), CreditState { owner: c.key, limit: 0, used: 0, overdue: 0 });
 }
 
 #[test]
-fn credit_account_duplicate_fails() {
-    let mut e = Env::new();
-    let c = e.actor(0);
-    ok(e.create_credit(&c));
-    fails(e.create_credit(&c));
-}
-
-#[test]
-fn credit_account_for_someone_else_needs_their_signature() {
+fn tc04_req20_customer_cannot_create_an_account_for_another_wallet() {
     let mut e = Env::new();
     let victim = e.actor(0);
     let attacker = e.actor(0);
-    // attacker tries to create the victim's credit PDA while signing as themselves
-    let ix = Instruction {
-        program_id: pid(),
-        accounts: accounts::CreateCustomerCreditAccount {
+    let mut ix = Instruction {
+        program_id: program_id(),
+        accounts: accounts::CreateCustomerCredit {
             customer: attacker.key,
-            pool: e.pool,
-            credit_account: credit_pda(&e.pool, &victim.key),
+            customer_credit: credit_pda(&attacker.key),
             system_program: system_program::ID,
         }
         .to_account_metas(None),
-        data: instruction::CreateCustomerCreditAccount {}.data(),
+        data: instruction::CreateCustomerCredit {}.data(),
     };
+    ix.accounts[1].pubkey = credit_pda(&victim.key); // customer_credit
     fails_with(e.send(ix, &[&attacker.kp()]), CONSTRAINT_SEEDS);
+    assert!(e.svm.get_account(&credit_pda(&victim.key)).is_none());
 }
 
-// ═════════════════════════ 3. set_credit_limit ══════════════════════════
-
 #[test]
-fn only_admin_can_set_limit() {
+fn credit_account_cannot_be_created_twice() {
     let mut e = Env::new();
     let c = e.actor(0);
     ok(e.create_credit(&c));
-    // customer tries to raise their own limit
-    let ix = e.set_limit_ix(&c.key, e.pool, credit_pda(&e.pool, &c.key), 1_000);
-    fails_with(e.send(ix, &[&c.kp()]), CONSTRAINT_HAS_ONE);
-    assert_eq!(e.credit(&c).limit, 0);
+    ok(e.set_limit(&c, 500));
+    fails_with(e.create_credit(&c), CUSTOMER_ACCOUNT_ALREADY_EXISTS);
+    assert_eq!(e.credit(&c).limit, 500, "existing account must not be reset");
 }
 
 #[test]
-fn admin_of_another_pool_cannot_set_limit_here() {
-    let mut e = Env::new();
-    let c = e.actor(0);
-    ok(e.create_credit(&c));
-    // second pool with a different admin
-    let admin2 = Keypair::new();
-    e.fund_sol(&admin2.pubkey());
-    let pool2 = pool_pda(&admin2.pubkey());
-    let ix = Instruction {
-        program_id: pid(),
-        accounts: accounts::InitializePool {
-            admin: admin2.pubkey(),
-            settlement_mint: e.mint,
-            pool: pool2,
-            vault_authority: vault_auth_pda(&pool2),
-            vault: vault_pda(&pool2),
-            token_program: spl_token::ID,
-            system_program: system_program::ID,
-            rent: rent_id(),
-        }
-        .to_account_metas(None),
-        data: instruction::InitializePool {}.data(),
-    };
-    ok(e.send(ix, &[&admin2]));
-    // admin2 + pool2, but credit account belongs to pool 1 -> has_one = pool fails
-    let ix = e.set_limit_ix(&admin2.pubkey(), pool2, credit_pda(&e.pool, &c.key), 5);
-    fails_with(e.send(ix, &[&admin2]), CONSTRAINT_HAS_ONE);
-    // admin2 + admin2's pool is fine for admin2's own pool only; original pool
-    // passed with admin2 signing -> has_one = admin fails
-    let ix = e.set_limit_ix(&admin2.pubkey(), e.pool, credit_pda(&e.pool, &c.key), 5);
-    fails_with(e.send(ix, &[&admin2]), CONSTRAINT_HAS_ONE);
-    assert_eq!(e.credit(&c).limit, 0);
-}
-
-#[test]
-fn limit_can_be_raised_lowered_and_zeroed_when_unused() {
+fn tc05_req06_admin_sets_and_changes_the_limit() {
     let mut e = Env::new();
     let c = e.actor(0);
     ok(e.create_credit(&c));
@@ -722,638 +752,698 @@ fn limit_can_be_raised_lowered_and_zeroed_when_unused() {
 }
 
 #[test]
-fn limit_cannot_drop_below_debt_but_can_equal_it() {
+fn tc06_req21_only_the_admin_changes_limits() {
+    let mut e = Env::new();
+    let c = e.actor(0);
+    ok(e.create_credit(&c));
+    // the customer tries to raise their own limit
+    let ix = e.set_limit_ix(&c.key, &c.key, 1_000_000);
+    fails_with(e.send(ix, &[&c.kp()]), UNAUTHORIZED_CREDIT_LIMIT_UPDATE);
+    assert_eq!(e.credit(&c).limit, 0);
+}
+
+#[test]
+fn tc31_req06_32_limit_cannot_drop_below_used_credit_but_may_equal_it() {
     let mut s = scene(10_000, 1_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 600, 3600));
-    fails_with(s.e.set_limit(&s.cust, 599), LIMIT_BELOW_DEBT);
-    assert_eq!(s.e.credit(&s.cust).limit, 1_000, "failed set must not persist");
+    ok(s.e.authorize(&s.cust, &s.merch, pid(1), 600));
+    fails_with(s.e.set_limit(&s.cust, 599), CREDIT_LIMIT_BELOW_USED_CREDIT);
+    let c = s.e.credit(&s.cust);
+    assert_eq!((c.limit, c.used), (1_000, 600), "failed update must change nothing");
     ok(s.e.set_limit(&s.cust, 600));
     assert_eq!(s.e.credit(&s.cust).limit, 600);
 }
 
 #[test]
-fn set_limit_on_uninitialised_credit_account_fails() {
+fn set_limit_for_a_customer_without_an_account_fails() {
     let mut e = Env::new();
     let c = e.actor(0);
-    let ix = e.set_limit_ix(&e.admin.pubkey(), e.pool, credit_pda(&e.pool, &c.key), 10);
-    let admin = e.admin.insecure_clone();
-    fails_with(e.send(ix, &[&admin]), ACCOUNT_NOT_INITIALIZED);
+    fails_with(e.set_limit(&c, 10), ACCOUNT_NOT_INITIALIZED);
 }
 
-// ═════════════════════════ 4. register_merchant ═════════════════════════
+// ═════════════════════ IX-04 merchants (self-register + admin approval) ══
 
 #[test]
-fn merchant_registration_records_settlement_account() {
+fn tc07_req07_merchant_registers_with_their_own_wallet_and_starts_inactive() {
     let mut e = Env::new();
     let m = e.actor(0);
     ok(e.register_merchant(&m));
-    let a = e.svm.get_account(&merchant_pda(&e.pool, &m.key)).unwrap();
-    assert_eq!(Pubkey::try_from(&a.data[8..40]).unwrap(), e.pool);
-    assert_eq!(Pubkey::try_from(&a.data[40..72]).unwrap(), m.key);
-    assert_eq!(Pubkey::try_from(&a.data[72..104]).unwrap(), m.ata);
+    assert_eq!(e.merchant(&m), Some((m.key, false)));
 }
 
 #[test]
-fn merchant_registration_rejects_foreign_settlement_account() {
+fn tc08_req22_a_wallet_cannot_register_a_merchant_for_someone_else() {
     let mut e = Env::new();
-    let m = e.actor(0);
-    let other = e.actor(0);
-    fails_with(e.register_merchant_with(&m, other.ata), INVALID_SETTLEMENT_ACCOUNT);
-}
-
-#[test]
-fn merchant_registration_rejects_wrong_mint() {
-    let mut e = Env::new();
-    let m = e.actor(0);
-    let bad_mint = Pubkey::new_unique();
-    put_mint(&mut e.svm, bad_mint, e.admin.pubkey());
-    let bad_ata = Pubkey::new_unique();
-    put_token(&mut e.svm, bad_ata, bad_mint, m.key, 0);
-    fails_with(e.register_merchant_with(&m, bad_ata), INVALID_SETTLEMENT_ACCOUNT);
-}
-
-#[test]
-fn merchant_registration_twice_fails() {
-    let mut e = Env::new();
-    let m = e.actor(0);
-    ok(e.register_merchant(&m));
-    fails(e.register_merchant(&m));
-}
-
-// ═════════════════ 5. deposit_liquidity / withdraw_liquidity ════════════
-
-#[test]
-fn deposit_moves_tokens_into_vault() {
-    let mut e = Env::new();
-    let d = e.actor(1_000);
-    ok(e.deposit(&d, 400));
-    assert_eq!(e.vault_balance(), 400);
-    assert_eq!(e.token_balance(&d.ata), 600);
-    ok(e.deposit(&d, 600));
-    assert_eq!(e.vault_balance(), 1_000);
-    assert_eq!(e.token_balance(&d.ata), 0);
-}
-
-#[test]
-fn deposit_zero_or_too_much_fails() {
-    let mut e = Env::new();
-    let d = e.actor(100);
-    fails_with(e.deposit(&d, 0), INVALID_AMOUNT);
-    fails_with(e.deposit(&d, 101), SPL_INSUFFICIENT_FUNDS);
-    assert_eq!(e.vault_balance(), 0);
-}
-
-#[test]
-fn deposit_from_someone_elses_token_account_fails() {
-    let mut e = Env::new();
-    let thief = e.actor(0);
-    let victim = e.actor(500);
-    let mut ix = e.deposit_ix(&thief, 100);
-    // swap the source for the victim's account
-    ix.accounts[1 + 1].pubkey = victim.ata; // depositor_source is 3rd meta (index 2)
-    fails_with(e.send(ix, &[&thief.kp()]), INVALID_SETTLEMENT_ACCOUNT);
-    assert_eq!(e.token_balance(&victim.ata), 500);
-}
-
-#[test]
-fn deposit_with_wrong_mint_fails() {
-    let mut e = Env::new();
-    let d = e.actor(0);
-    let bad_mint = Pubkey::new_unique();
-    put_mint(&mut e.svm, bad_mint, e.admin.pubkey());
-    let bad_ata = Pubkey::new_unique();
-    put_token(&mut e.svm, bad_ata, bad_mint, d.key, 100);
-    let mut d2 = d.clone();
-    d2.ata = bad_ata;
-    fails_with(e.deposit(&d2, 10), INVALID_SETTLEMENT_ACCOUNT);
-}
-
-#[test]
-fn deposit_to_a_fake_vault_fails() {
-    let mut e = Env::new();
-    let d = e.actor(100);
-    let fake = Pubkey::new_unique();
-    put_token(&mut e.svm, fake, e.mint, d.key, 0);
-    let mut ix = e.deposit_ix(&d, 10);
-    ix.accounts[3].pubkey = fake; // vault
-    fails_with(e.send(ix, &[&d.kp()]), CONSTRAINT_ADDRESS);
-}
-
-#[test]
-fn only_admin_withdraws() {
-    let mut e = Env::new();
-    let d = e.actor(1_000);
-    ok(e.deposit(&d, 1_000));
-    let thief = e.actor(0);
-    let ix = e.withdraw_ix(&thief.key, thief.ata, 1);
-    fails_with(e.send(ix, &[&thief.kp()]), CONSTRAINT_HAS_ONE);
-    assert_eq!(e.vault_balance(), 1_000);
-}
-
-#[test]
-fn admin_withdraw_bounds() {
-    let mut e = Env::new();
-    let d = e.actor(1_000);
-    ok(e.deposit(&d, 1_000));
-    let dest = e.actor(0);
-    fails_with(e.withdraw(dest.ata, 0), INVALID_AMOUNT);
-    fails_with(e.withdraw(dest.ata, 1_001), SPL_INSUFFICIENT_FUNDS);
-    ok(e.withdraw(dest.ata, 1_000));
-    assert_eq!(e.vault_balance(), 0);
-    assert_eq!(e.token_balance(&dest.ata), 1_000);
-    fails_with(e.withdraw(dest.ata, 1), SPL_INSUFFICIENT_FUNDS);
-}
-
-#[test]
-fn withdraw_to_wrong_mint_fails() {
-    let mut e = Env::new();
-    let d = e.actor(100);
-    ok(e.deposit(&d, 100));
-    let bad_mint = Pubkey::new_unique();
-    put_mint(&mut e.svm, bad_mint, e.admin.pubkey());
-    let bad = Pubkey::new_unique();
-    put_token(&mut e.svm, bad, bad_mint, d.key, 0);
-    fails_with(e.withdraw(bad, 1), INVALID_SETTLEMENT_ACCOUNT);
-}
-
-// ═══════════════════════ 6. authorize_purchase ══════════════════════════
-
-#[test]
-fn authorize_happy_path_moves_funds_and_records_everything() {
-    let mut s = scene(10_000, 5_000);
-    s.e.set_clock(1_700_000_000);
-    let m_before = s.e.token_balance(&s.merch.ata);
-    ok(s.e.authorize(&s.cust, &s.merch, 42, 1_234, 86_400));
-    assert_eq!(s.e.vault_balance(), 10_000 - 1_234);
-    assert_eq!(s.e.token_balance(&s.merch.ata), m_before + 1_234);
-    assert_eq!(s.e.credit(&s.cust).used, 1_234);
-    let p = s.e.purchase(&s.cust, 42).unwrap();
-    assert_eq!(p.amount, 1_234);
-    assert_eq!(p.repaid, 0);
-    assert_eq!(p.id, 42);
-    assert_eq!(p.status, ST_ACTIVE);
-    assert_eq!(p.due, 1_700_000_000 + 86_400);
-    assert_eq!(p.merchant, merchant_pda(&s.e.pool, &s.merch.key));
-}
-
-#[test]
-fn authorize_invalid_inputs() {
-    let mut s = scene(10_000, 5_000);
-    fails_with(s.e.authorize(&s.cust, &s.merch, 1, 0, 100), INVALID_AMOUNT);
-    fails_with(s.e.authorize(&s.cust, &s.merch, 1, 10, 0), INVALID_DUE_DATE);
-    fails_with(s.e.authorize(&s.cust, &s.merch, 1, 10, -1), INVALID_DUE_DATE);
-    fails_with(s.e.authorize(&s.cust, &s.merch, 1, 10, i64::MIN), INVALID_DUE_DATE);
-    assert_eq!(s.e.credit(&s.cust).used, 0);
-    assert!(s.e.purchase(&s.cust, 1).is_none());
-}
-
-#[test]
-fn authorize_limit_boundaries() {
-    let mut s = scene(10_000, 1_000);
-    fails_with(s.e.authorize(&s.cust, &s.merch, 1, 1_001, 100), CREDIT_LIMIT_EXCEEDED);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 1_000, 100)); // exactly at limit
-    fails_with(s.e.authorize(&s.cust, &s.merch, 2, 1, 100), CREDIT_LIMIT_EXCEEDED);
-    assert_eq!(s.e.credit(&s.cust).used, 1_000);
-}
-
-#[test]
-fn authorize_u64_overflow_is_caught() {
-    let mut s = scene(10_000, u64::MAX);
-    // vault only has 10_000 but we want to prove the *math* guard fires
-    // before the transfer: used (1) + u64::MAX overflows.
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 1, 100));
-    fails_with(s.e.authorize(&s.cust, &s.merch, 2, u64::MAX, 100), MATH_OVERFLOW);
-}
-
-#[test]
-fn authorize_term_overflow_is_caught() {
-    let mut s = scene(10_000, 5_000);
-    s.e.set_clock(1_700_000_000);
-    fails_with(s.e.authorize(&s.cust, &s.merch, 1, 10, i64::MAX), MATH_OVERFLOW);
-    ok(s.e.authorize(&s.cust, &s.merch, 2, 10, i64::MAX - 1_700_000_000));
-}
-
-#[test]
-fn authorize_requires_vault_liquidity() {
-    let mut s = scene(500, 5_000);
-    fails_with(s.e.authorize(&s.cust, &s.merch, 1, 501, 100), SPL_INSUFFICIENT_FUNDS);
-    assert_eq!(s.e.credit(&s.cust).used, 0, "failed transfer must roll back used_amount");
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 500, 100));
-    assert_eq!(s.e.vault_balance(), 0);
-}
-
-#[test]
-fn authorize_duplicate_purchase_id_fails() {
-    let mut s = scene(10_000, 5_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 7, 100, 100));
-    fails(s.e.authorize(&s.cust, &s.merch, 7, 100, 100));
-    assert_eq!(s.e.credit(&s.cust).used, 100);
-}
-
-#[test]
-fn authorize_cannot_use_someone_elses_credit() {
-    let mut s = scene(10_000, 5_000);
-    let attacker = s.e.actor(0);
-    ok(s.e.create_credit(&attacker));
-    // attacker signs but points at the victim's credit account
-    let mut ix = s.e.authorize_ix(&s.cust, &s.merch, 1, 100, 100);
-    ix.accounts[0].pubkey = attacker.key; // customer signer
-    ix.accounts[0].is_signer = true;
-    fails(s.e.send(ix, &[&attacker.kp()]));
-    assert_eq!(s.e.credit(&s.cust).used, 0);
-    assert_eq!(s.e.vault_balance(), 10_000);
-}
-
-#[test]
-fn authorize_rejects_merchant_destination_swap() {
-    let mut s = scene(10_000, 5_000);
-    let thief = s.e.actor(0);
-    let mut ix = s.e.authorize_ix(&s.cust, &s.merch, 1, 100, 100);
-    ix.accounts[6].pubkey = thief.ata; // merchant_destination
-    fails_with(s.e.send(ix, &[&s.cust.kp()]), INVALID_SETTLEMENT_ACCOUNT);
-    assert_eq!(s.e.token_balance(&thief.ata), 0);
-}
-
-#[test]
-fn authorize_rejects_fake_vault_and_fake_authority() {
-    let mut s = scene(10_000, 5_000);
-    let fake = Pubkey::new_unique();
-    put_token(&mut s.e.svm, fake, s.e.mint, s.cust.key, 1_000_000);
-    let mut ix = s.e.authorize_ix(&s.cust, &s.merch, 1, 100, 100);
-    ix.accounts[4].pubkey = fake; // vault
-    fails_with(s.e.send(ix, &[&s.cust.kp()]), CONSTRAINT_ADDRESS);
-
-    let mut ix = s.e.authorize_ix(&s.cust, &s.merch, 1, 100, 100);
-    ix.accounts[3].pubkey = s.cust.key; // vault_authority
-    fails_with(s.e.send(ix, &[&s.cust.kp()]), CONSTRAINT_SEEDS);
-}
-
-#[test]
-fn authorize_merchant_from_another_pool_is_rejected() {
-    let mut s = scene(10_000, 5_000);
-    let admin2 = Keypair::new();
-    s.e.fund_sol(&admin2.pubkey());
-    let pool2 = pool_pda(&admin2.pubkey());
-    let ix = Instruction {
-        program_id: pid(),
-        accounts: accounts::InitializePool {
-            admin: admin2.pubkey(),
-            settlement_mint: s.e.mint,
-            pool: pool2,
-            vault_authority: vault_auth_pda(&pool2),
-            vault: vault_pda(&pool2),
-            token_program: spl_token::ID,
-            system_program: system_program::ID,
-            rent: rent_id(),
-        }
-        .to_account_metas(None),
-        data: instruction::InitializePool {}.data(),
-    };
-    ok(s.e.send(ix, &[&admin2]));
-    // register a merchant in pool2
-    let m2 = s.e.actor(0);
-    let ix = Instruction {
-        program_id: pid(),
+    let victim = e.actor(0);
+    let attacker = e.actor(0);
+    let mut ix = Instruction {
+        program_id: program_id(),
         accounts: accounts::RegisterMerchant {
-            merchant_authority: m2.key,
-            pool: pool2,
-            settlement_account: m2.ata,
-            merchant: merchant_pda(&pool2, &m2.key),
+            merchant: attacker.key,
+            merchant_account: merchant_pda(&attacker.key),
             system_program: system_program::ID,
         }
         .to_account_metas(None),
         data: instruction::RegisterMerchant {}.data(),
     };
-    ok(s.e.send(ix, &[&m2.kp()]));
-    // use pool-2 merchant with pool-1 purchase
-    let mut ix = s.e.authorize_ix(&s.cust, &s.merch, 1, 100, 100);
-    ix.accounts[5].pubkey = merchant_pda(&pool2, &m2.key);
-    ix.accounts[6].pubkey = m2.ata;
-    fails_with(s.e.send(ix, &[&s.cust.kp()]), CONSTRAINT_HAS_ONE);
+    ix.accounts[1].pubkey = merchant_pda(&victim.key); // merchant_account
+    fails_with(e.send(ix, &[&attacker.kp()]), CONSTRAINT_SEEDS);
+    assert!(e.merchant(&victim).is_none());
 }
 
 #[test]
-fn authorize_to_unregistered_merchant_fails() {
-    let mut s = scene(10_000, 5_000);
-    let stranger = s.e.actor(0);
-    let ix = s.e.authorize_ix(&s.cust, &stranger, 1, 100, 100);
-    fails_with(s.e.send(ix, &[&s.cust.kp()]), ACCOUNT_NOT_INITIALIZED);
-}
-
-#[test]
-fn authorize_without_a_credit_limit_fails() {
+fn merchant_cannot_register_twice_or_reset_their_status() {
     let mut e = Env::new();
-    let lp = e.actor(1_000);
-    ok(e.deposit(&lp, 1_000));
+    let m = e.actor(0);
+    e.onboard_merchant(&m);
+    fails_with(e.register_merchant(&m), MERCHANT_ACCOUNT_ALREADY_EXISTS);
+    assert_eq!(e.merchant(&m), Some((m.key, true)), "re-registering must not deactivate");
+}
+
+#[test]
+fn only_the_admin_activates_or_deactivates_a_merchant() {
+    let mut e = Env::new();
+    let m = e.actor(0);
+    ok(e.register_merchant(&m));
+    // the merchant tries to approve themselves
+    let ix = e.set_active_ix(&m.key, &m.key, true);
+    fails_with(e.send(ix, &[&m.kp()]), UNAUTHORIZED_MERCHANT_UPDATE);
+    assert_eq!(e.merchant(&m), Some((m.key, false)));
+    ok(e.set_active(&m, true));
+    assert_eq!(e.merchant(&m), Some((m.key, true)));
+    ok(e.set_active(&m, false));
+    assert_eq!(e.merchant(&m), Some((m.key, false)));
+}
+
+#[test]
+fn activating_an_unregistered_merchant_fails() {
+    let mut e = Env::new();
+    let m = e.actor(0);
+    fails_with(e.set_active(&m, true), ACCOUNT_NOT_INITIALIZED);
+}
+
+#[test]
+fn self_dealing_customer_cannot_cash_out_their_limit() {
+    // Regression for the review finding: a customer registers their own wallet as a
+    // "merchant" and buys from themselves. Registration alone no longer works.
+    let mut e = Env::new();
+    let lp = e.actor(1_000_000);
+    ok(e.deposit(&lp, 1_000_000));
+    let attacker = e.actor(0);
+    ok(e.create_credit(&attacker));
+    ok(e.set_limit(&attacker, 400_000));
+    ok(e.register_merchant(&attacker)); // allowed by REQ-22 ...
+    fails_with(e.authorize(&attacker, &attacker, pid(1), 400_000), MERCHANT_NOT_REGISTERED); // ... but inert
+    assert_eq!(e.vault_balance(), 1_000_000);
+    assert_eq!(e.token_balance(&attacker.ata), 0);
+}
+
+// ═════════════════════════ IX-05 liquidity ═══════════════════════════════
+
+#[test]
+fn tc09_req08_deposit_increases_the_vault_balance() {
+    let mut e = Env::new();
+    let p = e.actor(1_000);
+    ok(e.deposit(&p, 400));
+    assert_eq!((e.vault_balance(), e.token_balance(&p.ata)), (400, 600));
+    ok(e.deposit(&p, 600));
+    assert_eq!((e.vault_balance(), e.token_balance(&p.ata)), (1_000, 0));
+}
+
+#[test]
+fn deposit_zero_or_more_than_owned_fails() {
+    let mut e = Env::new();
+    let p = e.actor(100);
+    fails_with(e.deposit(&p, 0), INVALID_LIQUIDITY_AMOUNT);
+    fails_with(e.deposit(&p, 101), SPL_INSUFFICIENT_FUNDS);
+    assert_eq!(e.vault_balance(), 0);
+}
+
+#[test]
+fn tc33_req42_deposit_with_wrong_owner_mint_or_vault_is_refused() {
+    let mut e = Env::new();
+    let thief = e.actor(0);
+    let victim = e.actor(500);
+    // someone else's token account
+    let mut ix = e.deposit_ix(&thief, 100);
+    ix.accounts[3].pubkey = victim.ata; // provider_token_account
+    fails_with(e.send(ix, &[&thief.kp()]), INVALID_TOKEN_ACCOUNT);
+    // wrong mint
+    let mut wrong = thief.clone();
+    wrong.ata = bad_mint_account(&mut e, thief.key, 100);
+    fails_with(e.deposit(&wrong, 10), INVALID_TOKEN_ACCOUNT);
+    // fake vault
+    let fake = Pubkey::new_unique();
+    put_token(&mut e.svm, fake, e.mint, thief.key, 0);
+    let mut ix = e.deposit_ix(&thief, 10);
+    ix.accounts[2].pubkey = fake; // vault_token_account
+    fails_with(e.send(ix, &[&thief.kp()]), INVALID_TOKEN_ACCOUNT);
+    assert_eq!((e.vault_balance(), e.token_balance(&victim.ata)), (0, 500), "vault unchanged");
+}
+
+#[test]
+fn tc10_req40_only_the_admin_withdraws() {
+    let mut e = Env::new();
+    let p = e.actor(1_000);
+    ok(e.deposit(&p, 1_000));
+    let thief = e.actor(0);
+    let ix = e.withdraw_ix(&thief.key, thief.ata, 1);
+    fails_with(e.send(ix, &[&thief.kp()]), UNAUTHORIZED_LIQUIDITY_WITHDRAWAL);
+    // not even the depositor can take their own money back
+    let ix = e.withdraw_ix(&p.key, p.ata, 1);
+    fails_with(e.send(ix, &[&p.kp()]), UNAUTHORIZED_LIQUIDITY_WITHDRAWAL);
+    assert_eq!(e.vault_balance(), 1_000);
+}
+
+#[test]
+fn tc11_tc29_req31_withdrawals_respect_the_minimum_reserve() {
+    let mut e = Env::with_pool(PERIOD, 300);
+    let p = e.actor(1_000);
+    ok(e.deposit(&p, 1_000));
+    let dest = e.admin_ata();
+    fails_with(e.withdraw(dest, 701), INSUFFICIENT_WITHDRAWABLE_LIQUIDITY); // 1_000 - 300 = 700
+    ok(e.withdraw(dest, 700)); // exactly the withdrawable amount
+    assert_eq!((e.vault_balance(), e.token_balance(&dest)), (300, 700));
+    fails_with(e.withdraw(dest, 1), INSUFFICIENT_WITHDRAWABLE_LIQUIDITY);
+    assert!(e.vault_balance() >= e.pool_state().reserve, "vault keeps the reserve");
+}
+
+#[test]
+fn withdraw_zero_fails_and_a_reserve_above_the_vault_blocks_everything() {
+    let mut e = Env::with_pool(PERIOD, 5_000);
+    let p = e.actor(1_000);
+    ok(e.deposit(&p, 1_000));
+    let dest = e.admin_ata();
+    fails_with(e.withdraw(dest, 0), INVALID_LIQUIDITY_AMOUNT);
+    // vault (1_000) < reserve (5_000): withdrawable is 0, not an underflow
+    fails_with(e.withdraw(dest, 1), INSUFFICIENT_WITHDRAWABLE_LIQUIDITY);
+    fails_with(e.withdraw(dest, 1_000), INSUFFICIENT_WITHDRAWABLE_LIQUIDITY);
+}
+
+#[test]
+fn withdraw_with_no_reserve_can_empty_the_vault() {
+    let mut e = Env::new();
+    let p = e.actor(1_000);
+    ok(e.deposit(&p, 1_000));
+    let dest = e.admin_ata();
+    ok(e.withdraw(dest, 1_000));
+    assert_eq!((e.vault_balance(), e.token_balance(&dest)), (0, 1_000));
+}
+
+#[test]
+fn tc33_req42_withdraw_to_wrong_owner_or_mint_is_refused() {
+    let mut e = Env::new();
+    let p = e.actor(1_000);
+    ok(e.deposit(&p, 1_000));
+    let other = e.actor(0); // not the admin
+    fails_with(e.withdraw(other.ata, 10), INVALID_TOKEN_ACCOUNT);
+    let admin_key = e.admin.pubkey();
+    let wrong_mint = bad_mint_account(&mut e, admin_key, 0);
+    fails_with(e.withdraw(wrong_mint, 10), INVALID_TOKEN_ACCOUNT);
+    assert_eq!(e.vault_balance(), 1_000);
+}
+
+// ═══════════════════════ IX-06 authorize_purchase ════════════════════════
+
+#[test]
+fn tc12_req09_14_valid_purchase_pays_the_merchant_and_records_the_debt() {
+    let mut s = scene(10_000, 5_000);
+    s.e.set_clock(T0);
+    let m_before = s.e.token_balance(&s.merch.ata);
+    ok(s.e.authorize(&s.cust, &s.merch, pid(42), 1_234));
+    assert_eq!(s.e.token_balance(&s.merch.ata), m_before + 1_234, "REQ-09 merchant paid");
+    assert_eq!(s.e.vault_balance(), 10_000 - 1_234);
+    let p = s.e.purchase(&s.cust, pid(42)).expect("REQ-10 record created");
+    assert_eq!(p.customer, s.cust.key);
+    assert_eq!(p.merchant, s.merch.key);
+    assert_eq!(p.id, pid(42));
+    assert_eq!(p.original, 1_234, "REQ-11");
+    assert_eq!(p.outstanding, 1_234, "REQ-12");
+    assert_eq!(p.repaid, 0);
+    assert_eq!(p.status, ST_OUTSTANDING);
+    assert_eq!(p.due_at, T0 + PERIOD, "REQ-13");
+    assert_eq!(s.e.credit(&s.cust).used, 1_234, "REQ-14");
+}
+
+#[test]
+fn tc28_req13_due_date_is_the_transaction_time_plus_the_pool_period() {
+    let mut e = Env::with_pool(3_600, 0);
+    let lp = e.actor(10_000);
+    ok(e.deposit(&lp, 10_000));
     let c = e.actor(0);
     let m = e.actor(0);
     ok(e.create_credit(&c));
-    ok(e.register_merchant(&m));
-    fails_with(e.authorize(&c, &m, 1, 1, 100), CREDIT_LIMIT_EXCEEDED);
+    ok(e.set_limit(&c, 10_000));
+    e.onboard_merchant(&m);
+    for (i, t) in [T0, T0 + 5, T0 + 1_000_000].into_iter().enumerate() {
+        e.set_clock(t);
+        ok(e.authorize(&c, &m, pid(i as u64), 10));
+        assert_eq!(e.purchase(&c, pid(i as u64)).unwrap().due_at, t + 3_600);
+    }
 }
 
-// ═══════════════════════════ 7. repay ═══════════════════════════════════
-
 #[test]
-fn repay_partial_then_full_settles() {
+fn tc13_req23_another_wallet_cannot_authorize_against_my_credit_account() {
     let mut s = scene(10_000, 5_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 1_000, 100));
-    let c_before = s.e.token_balance(&s.cust.ata);
-    ok(s.e.repay(&s.cust, 1, 400));
-    let p = s.e.purchase(&s.cust, 1).unwrap();
-    assert_eq!((p.repaid, p.status), (400, ST_ACTIVE));
-    assert_eq!(s.e.credit(&s.cust).used, 600);
-    assert_eq!(s.e.token_balance(&s.cust.ata), c_before - 400);
-    assert_eq!(s.e.vault_balance(), 9_000 + 400);
-
-    ok(s.e.repay(&s.cust, 1, 600));
-    let p = s.e.purchase(&s.cust, 1).unwrap();
-    assert_eq!((p.repaid, p.status), (1_000, ST_SETTLED));
+    let attacker = s.e.actor(0);
+    ok(s.e.create_credit(&attacker));
+    // attacker signs as `customer` but points at the victim's credit account
+    let mut ix = s.e.authorize_ix(&attacker, &s.merch, pid(1), 100);
+    ix.accounts[2].pubkey = credit_pda(&s.cust.key); // customer_credit
+    fails_with(s.e.send(ix, &[&attacker.kp()]), CONSTRAINT_SEEDS);
     assert_eq!(s.e.credit(&s.cust).used, 0);
     assert_eq!(s.e.vault_balance(), 10_000);
 }
 
 #[test]
-fn repay_invalid_amounts() {
+fn tc14_req25_zero_value_purchase_is_refused() {
     let mut s = scene(10_000, 5_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 1_000, 100));
-    fails_with(s.e.repay(&s.cust, 1, 0), INVALID_AMOUNT);
-    fails_with(s.e.repay(&s.cust, 1, 1_001), REPAYMENT_EXCEEDS_DEBT);
-    fails_with(s.e.repay(&s.cust, 1, u64::MAX), REPAYMENT_EXCEEDS_DEBT);
-    assert_eq!(s.e.purchase(&s.cust, 1).unwrap().repaid, 0);
+    fails_with(s.e.authorize(&s.cust, &s.merch, pid(1), 0), INVALID_PURCHASE_AMOUNT);
+    assert!(s.e.purchase(&s.cust, pid(1)).is_none());
 }
 
 #[test]
-fn repay_after_settlement_fails() {
+fn tc15_req26_purchase_above_available_credit_is_refused() {
+    let mut s = scene(10_000, 1_000);
+    fails_with(s.e.authorize(&s.cust, &s.merch, pid(1), 1_001), CREDIT_LIMIT_EXCEEDED);
+    ok(s.e.authorize(&s.cust, &s.merch, pid(1), 1_000)); // exactly the limit
+    fails_with(s.e.authorize(&s.cust, &s.merch, pid(2), 1), CREDIT_LIMIT_EXCEEDED);
+    assert_eq!(s.e.credit(&s.cust).used, 1_000);
+}
+
+#[test]
+fn a_customer_without_a_limit_cannot_buy() {
+    let mut e = Env::new();
+    let lp = e.actor(1_000);
+    ok(e.deposit(&lp, 1_000));
+    let (c, m) = (e.actor(0), e.actor(0));
+    ok(e.create_credit(&c));
+    e.onboard_merchant(&m);
+    fails_with(e.authorize(&c, &m, pid(1), 1), CREDIT_LIMIT_EXCEEDED);
+}
+
+#[test]
+fn tc16_req27_purchase_with_insufficient_vault_liquidity_is_refused_and_rolled_back() {
+    let mut s = scene(500, 5_000);
+    fails_with(s.e.authorize(&s.cust, &s.merch, pid(1), 501), INSUFFICIENT_VAULT_LIQUIDITY);
+    assert_eq!(s.e.credit(&s.cust).used, 0);
+    assert!(s.e.purchase(&s.cust, pid(1)).is_none());
+    assert_eq!(s.e.vault_balance(), 500);
+    ok(s.e.authorize(&s.cust, &s.merch, pid(1), 500)); // exactly the vault balance
+    assert_eq!(s.e.vault_balance(), 0);
+}
+
+#[test]
+fn tc17_req28_unregistered_or_inactive_merchant_is_refused() {
     let mut s = scene(10_000, 5_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 100, 100));
-    ok(s.e.repay(&s.cust, 1, 100));
-    fails_with(s.e.repay(&s.cust, 1, 1), PURCHASE_NOT_ACTIVE);
+    // never registered
+    let stranger = s.e.actor(0);
+    fails_with(s.e.authorize(&s.cust, &stranger, pid(1), 100), MERCHANT_NOT_REGISTERED);
+    // registered but not yet approved
+    let pending = s.e.actor(0);
+    ok(s.e.register_merchant(&pending));
+    fails_with(s.e.authorize(&s.cust, &pending, pid(1), 100), MERCHANT_NOT_REGISTERED);
+    ok(s.e.set_active(&pending, true));
+    ok(s.e.authorize(&s.cust, &pending, pid(1), 100));
+    // deactivated again
+    ok(s.e.set_active(&pending, false));
+    fails_with(s.e.authorize(&s.cust, &pending, pid(2), 100), MERCHANT_NOT_REGISTERED);
+    assert_eq!(s.e.credit(&s.cust).used, 100);
+}
+
+#[test]
+fn a_merchant_cannot_borrow_another_merchants_registration() {
+    let mut s = scene(10_000, 5_000);
+    let rogue = s.e.actor(0);
+    // rogue is the paid wallet/token account, but names the real merchant's PDA
+    let mut ix = s.e.authorize_ix(&s.cust, &rogue, pid(1), 100);
+    ix.accounts[4].pubkey = merchant_pda(&s.merch.key); // merchant_account
+    fails_with(s.e.send(ix, &[&s.cust.kp()]), CONSTRAINT_SEEDS);
+    assert_eq!(s.e.token_balance(&rogue.ata), 0);
+}
+
+#[test]
+fn tc18_tc19_req35_37_a_failing_settlement_rolls_back_everything() {
+    let mut s = scene(10_000, 5_000);
+    // a frozen merchant token account makes the final token transfer fail
+    let bal = s.e.token_balance(&s.merch.ata);
+    put_token_state(&mut s.e.svm, s.merch.ata, s.e.mint, s.merch.key, bal, AccountState::Frozen);
+    fails(s.e.authorize(&s.cust, &s.merch, pid(1), 1_000));
+    assert!(s.e.purchase(&s.cust, pid(1)).is_none(), "REQ-36: no record without settlement");
+    assert_eq!(s.e.credit(&s.cust).used, 0, "REQ-37: no used credit without settlement");
+    assert_eq!(s.e.vault_balance(), 10_000, "REQ-35: no tokens moved");
+    // once the account works again, the same purchase id succeeds
+    put_token(&mut s.e.svm, s.merch.ata, s.e.mint, s.merch.key, bal);
+    ok(s.e.authorize(&s.cust, &s.merch, pid(1), 1_000));
+}
+
+#[test]
+fn tc32_req41_a_purchase_id_cannot_be_used_twice_by_the_same_customer() {
+    let mut s = scene(10_000, 5_000);
+    ok(s.e.authorize(&s.cust, &s.merch, pid(7), 100));
+    let (vault, merch_bal) = (s.e.vault_balance(), s.e.token_balance(&s.merch.ata));
+    fails_with(s.e.authorize(&s.cust, &s.merch, pid(7), 100), DUPLICATE_PURCHASE);
+    assert_eq!((s.e.vault_balance(), s.e.token_balance(&s.merch.ata)), (vault, merch_bal), "no tokens moved");
+    assert_eq!(s.e.credit(&s.cust).used, 100);
+    assert_eq!(s.e.purchase(&s.cust, pid(7)).unwrap().original, 100, "original record untouched");
+    // another customer may use the same id
+    let c2 = s.e.actor(0);
+    ok(s.e.create_credit(&c2));
+    ok(s.e.set_limit(&c2, 500));
+    ok(s.e.authorize(&c2, &s.merch, pid(7), 50));
+    // a refused attempt does not burn its id
+    fails_with(s.e.authorize(&s.cust, &s.merch, pid(9), 99_999), CREDIT_LIMIT_EXCEEDED);
+    ok(s.e.authorize(&s.cust, &s.merch, pid(9), 10));
+}
+
+#[test]
+fn tc34_req43_merchant_token_account_with_wrong_owner_or_mint_is_refused() {
+    let mut s = scene(10_000, 5_000);
+    let other = s.e.actor(0);
+    let mut ix = s.e.authorize_ix(&s.cust, &s.merch, pid(1), 100);
+    ix.accounts[7].pubkey = other.ata; // merchant_token_account owned by someone else
+    fails_with(s.e.send(ix, &[&s.cust.kp()]), INVALID_SETTLEMENT_ACCOUNT);
+    let wrong_mint = bad_mint_account(&mut s.e, s.merch.key, 0);
+    let mut ix = s.e.authorize_ix(&s.cust, &s.merch, pid(1), 100);
+    ix.accounts[7].pubkey = wrong_mint;
+    fails_with(s.e.send(ix, &[&s.cust.kp()]), INVALID_SETTLEMENT_ACCOUNT);
+    // the vault is not an acceptable settlement destination either
+    let mut ix = s.e.authorize_ix(&s.cust, &s.merch, pid(1), 100);
+    ix.accounts[7].pubkey = s.e.vault;
+    // refused even earlier, by Anchor's duplicate-mutable-account guard
+    fails_with(s.e.send(ix, &[&s.cust.kp()]), CONSTRAINT_DUPLICATE_MUTABLE);
+    assert_eq!((s.e.vault_balance(), s.e.credit(&s.cust).used), (10_000, 0));
+}
+
+#[test]
+fn authorize_rejects_a_fake_vault_and_a_fake_mint() {
+    let mut s = scene(10_000, 5_000);
+    let fake = Pubkey::new_unique();
+    put_token(&mut s.e.svm, fake, s.e.mint, s.cust.key, 1_000_000);
+    let mut ix = s.e.authorize_ix(&s.cust, &s.merch, pid(1), 100);
+    ix.accounts[6].pubkey = fake; // vault_token_account
+    fails_with(s.e.send(ix, &[&s.cust.kp()]), INVALID_TOKEN_ACCOUNT);
+    let bad_mint = Pubkey::new_unique();
+    put_mint(&mut s.e.svm, bad_mint, s.cust.key);
+    let mut ix = s.e.authorize_ix(&s.cust, &s.merch, pid(1), 100);
+    ix.accounts[8].pubkey = bad_mint; // settlement_mint
+    fails_with(s.e.send(ix, &[&s.cust.kp()]), INVALID_TOKEN_ACCOUNT);
+}
+
+#[test]
+fn tc27_req39_time_overflow_is_caught_without_corrupting_state() {
+    let mut e = Env::with_pool(i64::MAX, 0);
+    let lp = e.actor(1_000);
+    ok(e.deposit(&lp, 1_000));
+    let (c, m) = (e.actor(0), e.actor(0));
+    ok(e.create_credit(&c));
+    ok(e.set_limit(&c, 1_000));
+    e.onboard_merchant(&m);
+    fails_with(e.authorize(&c, &m, pid(1), 10), MATH_OVERFLOW); // T0 + i64::MAX
+    assert_eq!((e.credit(&c).used, e.vault_balance()), (0, 1_000));
+    assert!(e.purchase(&c, pid(1)).is_none());
+}
+
+#[test]
+fn tc27_req39_extreme_amounts_do_not_corrupt_state() {
+    let mut e = Env::new();
+    let whale = e.actor(u64::MAX);
+    ok(e.deposit(&whale, u64::MAX));
+    let (c, m) = (e.actor(0), e.actor(0));
+    ok(e.create_credit(&c));
+    ok(e.set_limit(&c, u64::MAX));
+    e.onboard_merchant(&m);
+    ok(e.authorize(&c, &m, pid(1), u64::MAX)); // the whole vault, the whole limit
+    assert_eq!((e.credit(&c).used, e.vault_balance(), e.token_balance(&m.ata)), (u64::MAX, 0, u64::MAX));
+    fails_with(e.authorize(&c, &m, pid(2), 1), CREDIT_LIMIT_EXCEEDED);
+    fails_with(e.set_limit(&c, u64::MAX - 1), CREDIT_LIMIT_BELOW_USED_CREDIT);
+    assert_eq!(e.purchase(&c, pid(1)).unwrap().outstanding, u64::MAX);
+}
+
+// ═══════════════════════════ IX-07 repay_purchase ════════════════════════
+
+#[test]
+fn tc20_tc21_req15_18_partial_then_full_repayment() {
+    let mut s = scene(10_000, 5_000);
+    ok(s.e.authorize(&s.cust, &s.merch, pid(1), 1_000));
+    let c_before = s.e.token_balance(&s.cust.ata);
+    ok(s.e.repay(&s.cust, pid(1), 400));
+    let p = s.e.purchase(&s.cust, pid(1)).unwrap();
+    assert_eq!((p.outstanding, p.repaid, p.status), (600, 400, ST_OUTSTANDING), "REQ-16");
+    assert_eq!(s.e.credit(&s.cust).used, 600, "REQ-18");
+    assert_eq!(s.e.token_balance(&s.cust.ata), c_before - 400);
+    assert_eq!(s.e.vault_balance(), 9_000 + 400, "REQ-15");
+
+    ok(s.e.repay(&s.cust, pid(1), 600));
+    let p = s.e.purchase(&s.cust, pid(1)).unwrap();
+    assert_eq!((p.outstanding, p.repaid, p.status), (0, 1_000, ST_REPAID), "REQ-17");
+    assert_eq!(s.e.credit(&s.cust).used, 0);
+    assert_eq!(s.e.vault_balance(), 10_000);
+    assert_eq!(p.original, 1_000, "original amount never changes");
+}
+
+#[test]
+fn tc22_req24_38_another_wallet_cannot_repay_or_change_my_debt() {
+    let mut s = scene(10_000, 5_000);
+    ok(s.e.authorize(&s.cust, &s.merch, pid(1), 1_000));
+    let attacker = s.e.actor(1_000_000);
+    ok(s.e.create_credit(&attacker));
+    // signs as themselves but names the victim's credit + purchase accounts
+    let ix = s.e.repay_ix(&attacker, &s.cust.key, pid(1), 100);
+    fails_with(s.e.send(ix, &[&attacker.kp()]), CONSTRAINT_SEEDS);
+    // uses their own credit account, but the victim's purchase
+    let mut ix = s.e.repay_ix(&attacker, &attacker.key, pid(1), 100);
+    ix.accounts[3].pubkey = purchase_pda(&s.cust.key, &pid(1)); // purchase_record
+    fails_with(s.e.send(ix, &[&attacker.kp()]), CONSTRAINT_SEEDS);
+    // the attacker has no purchase with that id at all
+    fails_with(s.e.repay(&attacker, pid(1), 100), ACCOUNT_NOT_INITIALIZED);
+    let p = s.e.purchase(&s.cust, pid(1)).unwrap();
+    assert_eq!((p.outstanding, p.repaid), (1_000, 0), "debt unchanged");
+    assert_eq!(s.e.credit(&s.cust).used, 1_000);
+}
+
+#[test]
+fn tc23_tc24_req29_30_repayment_amount_bounds() {
+    let mut s = scene(10_000, 5_000);
+    ok(s.e.authorize(&s.cust, &s.merch, pid(1), 1_000));
+    fails_with(s.e.repay(&s.cust, pid(1), 0), INVALID_REPAYMENT_AMOUNT);
+    fails_with(s.e.repay(&s.cust, pid(1), 1_001), REPAYMENT_EXCEEDS_DEBT);
+    fails_with(s.e.repay(&s.cust, pid(1), u64::MAX), REPAYMENT_EXCEEDS_DEBT);
+    assert_eq!(s.e.purchase(&s.cust, pid(1)).unwrap().repaid, 0);
+    ok(s.e.repay(&s.cust, pid(1), 1_000));
+    // a settled purchase has no debt left to repay
+    fails_with(s.e.repay(&s.cust, pid(1), 1), REPAYMENT_EXCEEDS_DEBT);
     assert_eq!(s.e.credit(&s.cust).used, 0);
 }
 
 #[test]
 fn repay_needs_funds() {
     let mut s = scene(10_000, 5_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 3_000, 100));
-    // drain customer's wallet
+    ok(s.e.authorize(&s.cust, &s.merch, pid(1), 3_000));
     let sink = s.e.actor(0);
     let ix = anchor_spl::token::spl_token::instruction::transfer(
         &spl_token::ID, &s.cust.ata, &sink.ata, &s.cust.key, &[], 1_000_000_000,
     )
     .unwrap();
     ok(s.e.send(ix, &[&s.cust.kp()]));
-    fails_with(s.e.repay(&s.cust, 1, 1), SPL_INSUFFICIENT_FUNDS);
+    fails_with(s.e.repay(&s.cust, pid(1), 1), SPL_INSUFFICIENT_FUNDS);
+    assert_eq!(s.e.purchase(&s.cust, pid(1)).unwrap().repaid, 0);
 }
 
 #[test]
-fn repay_someone_elses_purchase_is_rejected() {
+fn tc35_req44_repayment_from_a_token_account_with_wrong_owner_or_mint_is_refused() {
     let mut s = scene(10_000, 5_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 1_000, 100));
-    let other = s.e.actor(1_000_000);
-    ok(s.e.create_credit(&other));
-    ok(s.e.set_limit(&other, 5_000));
-    // other pays with their own credit account but the victim's purchase
-    let ix = s.e.repay_ix(&other, &s.cust, 1, 100);
-    fails_with(s.e.send(ix, &[&other.kp()]), PURCHASE_CREDIT_MISMATCH);
-    // ... or signs as themselves but uses the victim's credit account
-    let mut ix = s.e.repay_ix(&s.cust, &s.cust, 1, 100);
-    ix.accounts[0].pubkey = other.key;
-    ix.accounts[4].pubkey = other.ata;
-    fails_with(s.e.send(ix, &[&other.kp()]), UNAUTHORIZED);
-    assert_eq!(s.e.purchase(&s.cust, 1).unwrap().repaid, 0);
-}
-
-#[test]
-fn repay_from_someone_elses_token_account_is_rejected() {
-    let mut s = scene(10_000, 5_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 1_000, 100));
+    ok(s.e.authorize(&s.cust, &s.merch, pid(1), 1_000));
     let victim = s.e.actor(9_999);
-    let mut ix = s.e.repay_ix(&s.cust, &s.cust, 1, 100);
-    ix.accounts[4].pubkey = victim.ata;
-    fails_with(s.e.send(ix, &[&s.cust.kp()]), INVALID_SETTLEMENT_ACCOUNT);
+    let mut ix = s.e.repay_ix(&s.cust, &s.cust.key, pid(1), 100);
+    ix.accounts[4].pubkey = victim.ata; // customer_token_account
+    fails_with(s.e.send(ix, &[&s.cust.kp()]), INVALID_CUSTOMER_TOKEN_ACCOUNT);
+    let wrong_mint = bad_mint_account(&mut s.e, s.cust.key, 1_000);
+    let mut ix = s.e.repay_ix(&s.cust, &s.cust.key, pid(1), 100);
+    ix.accounts[4].pubkey = wrong_mint;
+    fails_with(s.e.send(ix, &[&s.cust.kp()]), INVALID_CUSTOMER_TOKEN_ACCOUNT);
     assert_eq!(s.e.token_balance(&victim.ata), 9_999);
+    assert_eq!(s.e.purchase(&s.cust, pid(1)).unwrap().outstanding, 1_000);
 }
 
 #[test]
-fn repay_into_a_fake_vault_is_rejected() {
+fn repay_into_a_fake_vault_is_refused() {
     let mut s = scene(10_000, 5_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 1_000, 100));
+    ok(s.e.authorize(&s.cust, &s.merch, pid(1), 1_000));
     let fake = Pubkey::new_unique();
     put_token(&mut s.e.svm, fake, s.e.mint, s.cust.key, 0);
-    let mut ix = s.e.repay_ix(&s.cust, &s.cust, 1, 100);
-    ix.accounts[5].pubkey = fake;
-    fails_with(s.e.send(ix, &[&s.cust.kp()]), CONSTRAINT_ADDRESS);
+    let mut ix = s.e.repay_ix(&s.cust, &s.cust.key, pid(1), 100);
+    ix.accounts[5].pubkey = fake; // vault_token_account
+    fails_with(s.e.send(ix, &[&s.cust.kp()]), INVALID_TOKEN_ACCOUNT);
 }
 
 #[test]
-fn repay_frees_limit_for_new_purchases() {
-    let mut s = scene(10_000, 1_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 1_000, 100));
-    fails_with(s.e.authorize(&s.cust, &s.merch, 2, 1, 100), CREDIT_LIMIT_EXCEEDED);
-    ok(s.e.repay(&s.cust, 1, 250));
-    ok(s.e.authorize(&s.cust, &s.merch, 2, 250, 100));
-    fails_with(s.e.authorize(&s.cust, &s.merch, 3, 1, 100), CREDIT_LIMIT_EXCEEDED);
-}
-
-#[test]
-fn repay_is_allowed_after_due_date() {
-    // The program has no late-fee / delinquency logic; paying late must still work.
-    let mut s = scene(10_000, 5_000);
-    s.e.set_clock(1_000_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 500, 60));
-    s.e.set_clock(1_000_000 + 10_000);
-    ok(s.e.repay(&s.cust, 1, 500));
-    assert_eq!(s.e.purchase(&s.cust, 1).unwrap().status, ST_SETTLED);
-}
-
-// ═══════════════════ 8. refund_purchase / cancel_purchase ═══════════════
-
-#[test]
-fn merchant_partial_then_full_refund() {
-    let mut s = scene(10_000, 5_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 1_000, 100));
-    let m_before = s.e.token_balance(&s.merch.ata);
-    ok(s.e.refund(&s.merch, &s.cust, 1, 300));
-    let p = s.e.purchase(&s.cust, 1).unwrap();
-    assert_eq!((p.repaid, p.status), (300, ST_ACTIVE));
-    assert_eq!(s.e.credit(&s.cust).used, 700);
-    assert_eq!(s.e.token_balance(&s.merch.ata), m_before - 300);
-    assert_eq!(s.e.vault_balance(), 9_000 + 300);
-    ok(s.e.refund(&s.merch, &s.cust, 1, 700));
-    let p = s.e.purchase(&s.cust, 1).unwrap();
-    assert_eq!((p.repaid, p.status), (1_000, ST_REFUNDED));
-    assert_eq!(s.e.credit(&s.cust).used, 0);
-}
-
-#[test]
-fn cancel_refunds_exactly_the_outstanding_balance() {
-    let mut s = scene(10_000, 5_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 1_000, 100));
-    ok(s.e.repay(&s.cust, 1, 400));
-    let m_before = s.e.token_balance(&s.merch.ata);
-    ok(s.e.cancel(&s.merch, &s.cust, 1));
-    assert_eq!(s.e.token_balance(&s.merch.ata), m_before - 600);
-    assert_eq!(s.e.credit(&s.cust).used, 0);
-    assert_eq!(s.e.vault_balance(), 10_000);
-    let p = s.e.purchase(&s.cust, 1).unwrap();
-    assert_eq!(p.repaid, 1_000);
-    assert!(p.status == ST_REFUNDED || p.status == ST_SETTLED);
-}
-
-#[test]
-fn refund_bounds_and_state_guards() {
-    let mut s = scene(10_000, 5_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 1_000, 100));
-    fails_with(s.e.refund(&s.merch, &s.cust, 1, 0), INVALID_AMOUNT);
-    fails_with(s.e.refund(&s.merch, &s.cust, 1, 1_001), REFUND_EXCEEDS_DEBT);
-    ok(s.e.repay(&s.cust, 1, 1_000));
-    fails_with(s.e.refund(&s.merch, &s.cust, 1, 1), PURCHASE_NOT_ACTIVE);
-    fails_with(s.e.cancel(&s.merch, &s.cust, 1), PURCHASE_NOT_ACTIVE);
-}
-
-#[test]
-fn refund_after_full_refund_fails() {
-    let mut s = scene(10_000, 5_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 100, 100));
-    ok(s.e.cancel(&s.merch, &s.cust, 1));
-    fails_with(s.e.cancel(&s.merch, &s.cust, 1), PURCHASE_NOT_ACTIVE);
-    fails_with(s.e.refund(&s.merch, &s.cust, 1, 1), PURCHASE_NOT_ACTIVE);
-}
-
-#[test]
-fn refund_needs_merchant_funds() {
-    let mut s = scene(10_000, 5_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 1_000, 100));
-    let sink = s.e.actor(0);
-    let bal = s.e.token_balance(&s.merch.ata);
-    let ix = anchor_spl::token::spl_token::instruction::transfer(
-        &spl_token::ID, &s.merch.ata, &sink.ata, &s.merch.key, &[], bal,
-    )
-    .unwrap();
-    ok(s.e.send(ix, &[&s.merch.kp()]));
-    fails_with(s.e.refund(&s.merch, &s.cust, 1, 1), SPL_INSUFFICIENT_FUNDS);
-    fails_with(s.e.cancel(&s.merch, &s.cust, 1), SPL_INSUFFICIENT_FUNDS);
-}
-
-#[test]
-fn only_the_purchases_merchant_can_refund() {
-    let mut s = scene(10_000, 5_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 1_000, 100));
-    // second registered merchant tries to cancel merchant #1's purchase
-    let m2 = s.e.actor(1_000_000);
-    ok(s.e.register_merchant(&m2));
-    let ix = s.e.refund_ix(&m2, &s.cust, 1, Some(10));
-    fails_with(s.e.send(ix, &[&m2.kp()]), UNAUTHORIZED);
-    let ix = s.e.refund_ix(&m2, &s.cust, 1, None);
-    fails_with(s.e.send(ix, &[&m2.kp()]), UNAUTHORIZED);
-    // customer cannot refund their own purchase (not a merchant)
-    let ix = s.e.refund_ix(&s.cust, &s.cust, 1, Some(10));
-    fails(s.e.send(ix, &[&s.cust.kp()]));
-    // merchant authority mismatch: m2 signs but passes merchant #1 account
-    let mut ix = s.e.refund_ix(&s.merch, &s.cust, 1, Some(10));
-    ix.accounts[0].pubkey = m2.key;
-    fails_with(s.e.send(ix, &[&m2.kp()]), UNAUTHORIZED);
-    assert_eq!(s.e.purchase(&s.cust, 1).unwrap().repaid, 0);
-}
-
-#[test]
-fn refund_with_mismatched_credit_account_is_rejected() {
-    let mut s = scene(10_000, 5_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 1_000, 100));
-    let other = s.e.actor(0);
-    ok(s.e.create_credit(&other));
-    let mut ix = s.e.refund_ix(&s.merch, &s.cust, 1, Some(10));
-    ix.accounts[2].pubkey = credit_pda(&s.e.pool, &other.key);
-    fails_with(s.e.send(ix, &[&s.merch.kp()]), PURCHASE_CREDIT_MISMATCH);
-}
-
-#[test]
-fn refund_into_fake_vault_or_wrong_source_is_rejected() {
-    let mut s = scene(10_000, 5_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 1_000, 100));
-    let fake = Pubkey::new_unique();
-    put_token(&mut s.e.svm, fake, s.e.mint, s.merch.key, 0);
-    let mut ix = s.e.refund_ix(&s.merch, &s.cust, 1, Some(10));
-    ix.accounts[6].pubkey = fake; // vault
-    fails_with(s.e.send(ix, &[&s.merch.kp()]), CONSTRAINT_ADDRESS);
-    let other = s.e.actor(1_000);
-    let mut ix = s.e.refund_ix(&s.merch, &s.cust, 1, Some(10));
-    ix.accounts[5].pubkey = other.ata; // merchant_source
-    fails_with(s.e.send(ix, &[&s.merch.kp()]), INVALID_SETTLEMENT_ACCOUNT);
-}
-
-// ═══════════════════ 9. lifecycle / accounting invariants ═══════════════
-
-#[test]
-fn full_lifecycle_conserves_tokens() {
-    let mut s = scene(50_000, 20_000);
-    let total = |s: &Scene| {
-        s.e.vault_balance() + s.e.token_balance(&s.cust.ata) + s.e.token_balance(&s.merch.ata)
-    };
-    let before = total(&s);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 7_000, 100));
-    ok(s.e.authorize(&s.cust, &s.merch, 2, 3_000, 100));
-    ok(s.e.repay(&s.cust, 1, 2_500));
-    ok(s.e.refund(&s.merch, &s.cust, 2, 1_000));
-    ok(s.e.cancel(&s.merch, &s.cust, 1));
-    ok(s.e.repay(&s.cust, 2, 2_000));
-    assert_eq!(total(&s), before, "tokens must be conserved");
-    assert_eq!(s.e.credit(&s.cust).used, 0);
-    assert_eq!(s.e.vault_balance(), 50_000);
-}
-
-#[test]
-fn many_purchases_share_one_limit() {
+fn tc25_tc26_req32_34_limits_and_debt_stay_in_bounds_over_many_operations() {
     let mut s = scene(1_000_000, 1_000);
-    for i in 0..10u64 {
-        ok(s.e.authorize(&s.cust, &s.merch, i, 100, 100));
+    let mut open: Vec<(u64, u64)> = vec![]; // (id, original)
+    for i in 0..40u64 {
+        let amt = 1 + (i * 37) % 300;
+        match s.e.authorize(&s.cust, &s.merch, pid(i), amt) {
+            Ok(()) => open.push((i, amt)),
+            Err(f) => assert_eq!(f.custom, Some(CREDIT_LIMIT_EXCEEDED)),
+        }
+        let c = s.e.credit(&s.cust);
+        assert!(c.used <= c.limit, "REQ-32");
+        if i % 3 == 0 {
+            if let Some(&(id, orig)) = open.first() {
+                let p = s.e.purchase(&s.cust, pid(id)).unwrap();
+                let pay = (p.outstanding / 2).max(1).min(p.outstanding);
+                if p.outstanding > 0 {
+                    ok(s.e.repay(&s.cust, pid(id), pay));
+                    let q = s.e.purchase(&s.cust, pid(id)).unwrap();
+                    assert!(q.outstanding <= orig, "REQ-33");
+                    assert_eq!(q.outstanding + q.repaid, orig, "REQ-34: no underflow, books balance");
+                }
+            }
+        }
     }
-    fails_with(s.e.authorize(&s.cust, &s.merch, 99, 1, 100), CREDIT_LIMIT_EXCEEDED);
-    assert_eq!(s.e.credit(&s.cust).used, 1_000);
-    for i in 0..10u64 {
-        ok(s.e.repay(&s.cust, i, 100));
-    }
-    assert_eq!(s.e.credit(&s.cust).used, 0);
+    let sum: u64 = open
+        .iter()
+        .map(|&(id, _)| s.e.purchase(&s.cust, pid(id)).unwrap().outstanding)
+        .sum();
+    assert_eq!(s.e.credit(&s.cust).used, sum);
 }
 
 #[test]
-fn two_customers_are_isolated() {
-    let mut s = scene(100_000, 1_000);
+fn tc30_req08_27_deposits_and_purchases_keep_the_vault_consistent() {
+    let mut s = scene(2_000, 10_000);
+    let provider = s.e.actor(700);
+    let total = |s: &Scene, p: &Actor| {
+        s.e.vault_balance()
+            + s.e.token_balance(&s.merch.ata)
+            + s.e.token_balance(&s.cust.ata)
+            + s.e.token_balance(&p.ata)
+    };
+    let before = total(&s, &provider);
+    ok(s.e.authorize(&s.cust, &s.merch, pid(1), 1_500)); // vault 500
+    fails_with(s.e.authorize(&s.cust, &s.merch, pid(2), 501), INSUFFICIENT_VAULT_LIQUIDITY);
+    ok(s.e.deposit(&provider, 700)); // vault 1_200
+    ok(s.e.authorize(&s.cust, &s.merch, pid(2), 501)); // now fits
+    assert_eq!(s.e.vault_balance(), 1_200 - 501);
+    assert_eq!(total(&s, &provider), before, "tokens are conserved");
+}
+
+#[test]
+fn many_purchases_share_one_limit_and_customers_are_isolated() {
+    let mut s = scene(1_000_000, 1_000);
     let c2 = s.e.actor(1_000_000);
     ok(s.e.create_credit(&c2));
     ok(s.e.set_limit(&c2, 500));
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 1_000, 100));
-    ok(s.e.authorize(&c2, &s.merch, 1, 500, 100)); // same id, different credit PDA
-    assert_eq!(s.e.credit(&s.cust).used, 1_000);
-    assert_eq!(s.e.credit(&c2).used, 500);
-    ok(s.e.repay(&c2, 1, 500));
-    assert_eq!(s.e.credit(&s.cust).used, 1_000);
-    assert_eq!(s.e.purchase(&s.cust, 1).unwrap().repaid, 0);
+    for i in 0..10u64 {
+        ok(s.e.authorize(&s.cust, &s.merch, pid(i), 100));
+    }
+    fails_with(s.e.authorize(&s.cust, &s.merch, pid(99), 1), CREDIT_LIMIT_EXCEEDED);
+    ok(s.e.authorize(&c2, &s.merch, pid(0), 500)); // same id as customer 1's: independent
+    for i in 0..10u64 {
+        ok(s.e.repay(&s.cust, pid(i), 100));
+    }
+    assert_eq!((s.e.credit(&s.cust).used, s.e.credit(&c2).used), (0, 500));
+}
+
+// ═════════ due-date enforcement (addition to the spec: mark_overdue) ═════════
+
+#[test]
+fn due_date_overdue_flag_only_applies_strictly_after_the_due_date() {
+    let mut s = scene(10_000, 5_000);
+    ok(s.e.authorize(&s.cust, &s.merch, pid(1), 1_000));
+    let due = T0 + PERIOD;
+    s.e.set_clock(due - 1);
+    fails_with(s.e.mark_overdue(&s.cust, pid(1)), PURCHASE_NOT_OVERDUE);
+    s.e.set_clock(due); // due on this very second: still on time
+    fails_with(s.e.mark_overdue(&s.cust, pid(1)), PURCHASE_NOT_OVERDUE);
+    s.e.set_clock(due + 1);
+    ok(s.e.mark_overdue(&s.cust, pid(1)));
+    assert_eq!(s.e.purchase(&s.cust, pid(1)).unwrap().status, ST_OVERDUE);
+    assert_eq!(s.e.credit(&s.cust).overdue, 1);
+    // flagging twice does not double count
+    fails_with(s.e.mark_overdue(&s.cust, pid(1)), PURCHASE_NOT_OUTSTANDING);
+    assert_eq!(s.e.credit(&s.cust).overdue, 1);
 }
 
 #[test]
-fn admin_withdrawing_funds_blocks_new_purchases_but_not_repayment() {
-    let mut s = scene(1_000, 5_000);
-    ok(s.e.authorize(&s.cust, &s.merch, 1, 600, 100));
-    let dest = s.e.actor(0);
-    ok(s.e.withdraw(dest.ata, 400)); // drain what's left
-    fails_with(s.e.authorize(&s.cust, &s.merch, 2, 1, 100), SPL_INSUFFICIENT_FUNDS);
-    ok(s.e.repay(&s.cust, 1, 600));
-    assert_eq!(s.e.vault_balance(), 600);
+fn due_date_overdue_customer_cannot_borrow_more_but_others_can() {
+    let mut s = scene(10_000, 5_000);
+    let other = s.e.actor(1_000_000);
+    ok(s.e.create_credit(&other));
+    ok(s.e.set_limit(&other, 5_000));
+    ok(s.e.authorize(&s.cust, &s.merch, pid(1), 1_000));
+    s.e.set_clock(T0 + PERIOD + 1);
+    ok(s.e.mark_overdue(&s.cust, pid(1)));
+    fails_with(s.e.authorize(&s.cust, &s.merch, pid(2), 1), CUSTOMER_HAS_OVERDUE_PURCHASE);
+    assert_eq!(s.e.credit(&s.cust).used, 1_000);
+    ok(s.e.authorize(&other, &s.merch, pid(1), 100)); // unaffected
 }
 
 #[test]
-fn cloned_failed_tx_leaves_no_partial_state() {
-    // authorize that fails at the token transfer must not leave a purchase PDA behind.
-    let mut s = scene(10, 5_000);
-    fails(s.e.authorize(&s.cust, &s.merch, 5, 11, 100));
-    assert!(s.e.purchase(&s.cust, 5).is_none());
-    // and the id is still usable afterwards
-    ok(s.e.authorize(&s.cust, &s.merch, 5, 10, 100));
+fn due_date_unflagged_overdue_debt_does_not_block_until_someone_flags_it() {
+    // Enforcement is flag-driven: the chain cannot scan purchases, so a keeper
+    // (backend, admin, anyone) must call mark_overdue. This pins that behaviour.
+    let mut s = scene(10_000, 5_000);
+    ok(s.e.authorize(&s.cust, &s.merch, pid(1), 1_000));
+    s.e.set_clock(T0 + PERIOD * 10);
+    ok(s.e.authorize(&s.cust, &s.merch, pid(2), 1)); // not flagged yet
+    ok(s.e.mark_overdue(&s.cust, pid(1)));
+    fails_with(s.e.authorize(&s.cust, &s.merch, pid(3), 1), CUSTOMER_HAS_OVERDUE_PURCHASE);
 }
 
-// ═══════════════════════ 10. model-based fuzzer ═════════════════════════
+#[test]
+fn due_date_repayment_is_always_allowed_and_a_full_repayment_clears_the_flag() {
+    let mut s = scene(10_000, 5_000);
+    ok(s.e.authorize(&s.cust, &s.merch, pid(1), 1_000));
+    s.e.set_clock(T0 + PERIOD + 1);
+    ok(s.e.mark_overdue(&s.cust, pid(1)));
+    ok(s.e.repay(&s.cust, pid(1), 400)); // late payment is accepted
+    let p = s.e.purchase(&s.cust, pid(1)).unwrap();
+    assert_eq!((p.outstanding, p.status), (600, ST_OVERDUE), "partial payment keeps it overdue");
+    fails_with(s.e.authorize(&s.cust, &s.merch, pid(2), 1), CUSTOMER_HAS_OVERDUE_PURCHASE);
+    ok(s.e.repay(&s.cust, pid(1), 600));
+    let p = s.e.purchase(&s.cust, pid(1)).unwrap();
+    assert_eq!((p.outstanding, p.status), (0, ST_REPAID));
+    assert_eq!(s.e.credit(&s.cust).overdue, 0);
+    ok(s.e.authorize(&s.cust, &s.merch, pid(2), 100)); // borrowing is open again
+}
+
+#[test]
+fn due_date_each_overdue_purchase_must_be_cleared_separately() {
+    let mut s = scene(10_000, 5_000);
+    ok(s.e.authorize(&s.cust, &s.merch, pid(1), 100));
+    ok(s.e.authorize(&s.cust, &s.merch, pid(2), 200));
+    s.e.set_clock(T0 + PERIOD + 1);
+    ok(s.e.mark_overdue(&s.cust, pid(1)));
+    ok(s.e.mark_overdue(&s.cust, pid(2)));
+    assert_eq!(s.e.credit(&s.cust).overdue, 2);
+    ok(s.e.repay(&s.cust, pid(1), 100));
+    assert_eq!(s.e.credit(&s.cust).overdue, 1);
+    fails_with(s.e.authorize(&s.cust, &s.merch, pid(3), 1), CUSTOMER_HAS_OVERDUE_PURCHASE);
+    ok(s.e.repay(&s.cust, pid(2), 200));
+    assert_eq!(s.e.credit(&s.cust).overdue, 0);
+    ok(s.e.authorize(&s.cust, &s.merch, pid(3), 1));
+}
+
+#[test]
+fn due_date_flagging_rules() {
+    let mut s = scene(10_000, 5_000);
+    ok(s.e.authorize(&s.cust, &s.merch, pid(1), 100));
+    ok(s.e.repay(&s.cust, pid(1), 100));
+    s.e.set_clock(T0 + PERIOD * 5);
+    // a repaid purchase can never become overdue
+    fails_with(s.e.mark_overdue(&s.cust, pid(1)), PURCHASE_NOT_OUTSTANDING);
+    // a purchase that does not exist
+    fails_with(s.e.mark_overdue(&s.cust, pid(77)), ACCOUNT_NOT_INITIALIZED);
+    assert_eq!(s.e.credit(&s.cust).overdue, 0);
+    // the customer themself may flag too (anyone can)
+    ok(s.e.authorize(&s.cust, &s.merch, pid(2), 10));
+    s.e.set_clock(T0 + PERIOD * 20);
+    let ix = s.e.mark_overdue_ix(&s.cust.key, &s.cust.key, pid(2));
+    ok(s.e.send(ix, &[&s.cust.kp()]));
+    assert_eq!(s.e.credit(&s.cust).overdue, 1);
+}
+
+// ═══════════════════════ model-based fuzzer ═════════════════════════════
 
 struct Rng(u64);
 impl Rng {
@@ -1370,7 +1460,7 @@ impl Rng {
     fn pick(&mut self, n: usize) -> usize {
         self.below(n as u64) as usize
     }
-    /// Biased amount: small, boundary-ish and sometimes huge.
+    /// Biased amount: boundary-ish, small, and sometimes huge.
     fn amount(&mut self, around: u64) -> u64 {
         match self.below(10) {
             0 => 0,
@@ -1389,269 +1479,340 @@ struct MPurchase {
     cust: usize,
     merch: usize,
     id: u64,
-    amount: u64,
+    original: u64,
+    outstanding: u64,
     repaid: u64,
+    due_at: i64,
     status: u8,
 }
 
-struct Model {
-    vault: u64,
-    cust_bal: Vec<u64>,
-    merch_bal: Vec<u64>,
-    lp_bal: u64,
-    admin_bal: u64,
-    limit: Vec<u64>,
-    used: Vec<u64>,
-    purchases: Vec<MPurchase>,
+#[derive(Default, Debug)]
+struct FuzzStats {
+    deposits: u32,
+    withdraws_ok: u32,
+    blocked_by_reserve: u32,
+    authorized: u32,
+    blocked_by_overdue: u32,
+    refused_inactive_merchant: u32,
+    refused_duplicate: u32,
+    marked_overdue: u32,
+    too_early_to_mark: u32,
+    repaid_ok: u32,
+    overdue_cleared: u32,
 }
 
-impl Model {
-    fn find(&self, cust: usize, id: u64) -> Option<usize> {
-        self.purchases.iter().position(|p| p.cust == cust && p.id == id)
-    }
-}
-
-fn run_fuzz(seed: u64, steps: usize) {
+fn run_fuzz(seed: u64, steps: usize) -> FuzzStats {
+    const NL: usize = 2;
     const NC: usize = 3;
     const NM: usize = 2;
     let mut rng = Rng(seed | 1);
-    let mut e = Env::new();
-    e.set_clock(1_700_000_000);
+    let mut st = FuzzStats::default();
 
-    let lp = e.actor(1_000_000);
-    let admin_dest = e.actor(0);
+    let period = [3_600i64, 86_400, PERIOD][rng.pick(3)];
+    let reserve = [0u64, 300, 700, 1_500][rng.pick(4)];
+    let mut e = Env::with_pool(period, reserve);
+
+    let lps: Vec<Actor> = (0..NL).map(|_| e.actor(1_000_000)).collect();
+    let stranger = e.actor(1_000); // no role: used for unauthorized attempts
     let custs: Vec<Actor> = (0..NC).map(|_| e.actor(50_000)).collect();
     let merchs: Vec<Actor> = (0..NM).map(|_| e.actor(50_000)).collect();
+    let admin_dest = e.admin_ata();
     for c in &custs {
         ok(e.create_credit(c));
     }
     for m in &merchs {
-        ok(e.register_merchant(m));
+        ok(e.register_merchant(m)); // all start inactive
     }
-    let mut m = Model {
-        vault: 0,
-        cust_bal: vec![50_000; NC],
-        merch_bal: vec![50_000; NM],
-        lp_bal: 1_000_000,
-        admin_bal: 0,
-        limit: vec![0; NC],
-        used: vec![0; NC],
-        purchases: vec![],
-    };
-    let total_tokens = 1_000_000 + 50_000 * (NC + NM) as u64;
+    ok(e.set_active(&merchs[0], true));
+
+    let mut vault = 0u64;
+    let mut lp_bal = vec![1_000_000u64; NL];
+    let mut admin_bal = 0u64;
+    let mut cust_bal = vec![50_000u64; NC];
+    let mut merch_bal = vec![50_000u64; NM];
+    let mut limit = vec![0u64; NC];
+    let mut used = vec![0u64; NC];
+    let mut active = vec![true, false];
+    let mut purchases: Vec<MPurchase> = vec![];
     let mut next_id = vec![1u64; NC];
+    let mut net_deposited = 0u64; // deposits - withdrawals
+    let total_tokens = 1_000_000 * NL as u64 + 1_000 + 50_000 * (NC + NM) as u64;
 
     for step in 0..steps {
         let op = rng.below(100);
-        let ctx = format!("seed={seed} step={step} op={op}");
+        let ctx = format!("seed={seed:#x} step={step} op={op} now={}", e.now());
         match op {
             // deposit
             0..=7 => {
-                let amt = rng.amount(m.lp_bal);
-                let exp_ok = amt > 0 && amt <= m.lp_bal;
-                let r = e.deposit(&lp, amt);
-                assert_eq!(r.is_ok(), exp_ok, "deposit {amt}: {ctx} {:?}", r);
+                let i = rng.pick(NL);
+                let around = if rng.below(10) == 0 { lp_bal[i] } else { lp_bal[i].min(1_000) };
+                let amt = rng.amount(around);
+                let exp_ok = amt > 0 && amt <= lp_bal[i];
+                let r = e.deposit(&lps[i], amt);
+                assert_eq!(r.is_ok(), exp_ok, "deposit lp{i} {amt}: {ctx} {:?}", r);
                 if exp_ok {
-                    m.vault += amt;
-                    m.lp_bal -= amt;
+                    st.deposits += 1;
+                    vault += amt;
+                    lp_bal[i] -= amt;
+                    net_deposited += amt;
                 }
             }
-            // admin withdraw
+            // admin withdraw (or a stranger trying)
             8..=11 => {
-                let amt = rng.amount(m.vault);
-                let exp_ok = amt > 0 && amt <= m.vault;
-                let r = e.withdraw(admin_dest.ata, amt);
-                assert_eq!(r.is_ok(), exp_ok, "withdraw {amt}: {ctx} {:?}", r);
-                if exp_ok {
-                    m.vault -= amt;
-                    m.admin_bal += amt;
+                if rng.below(4) == 0 {
+                    let ix = e.withdraw_ix(&stranger.key, stranger.ata, 1);
+                    let r = e.send(ix, &[&stranger.kp()]);
+                    assert!(r.is_err(), "non-admin withdrew: {ctx}");
+                } else {
+                    let withdrawable = vault.saturating_sub(reserve);
+                    let around = if rng.below(3) == 0 { vault } else { withdrawable };
+                    let amt = rng.amount(around);
+                    let exp_ok = amt > 0 && amt <= withdrawable;
+                    let r = e.withdraw(admin_dest, amt);
+                    assert_eq!(r.is_ok(), exp_ok, "withdraw {amt} (vault {vault}, reserve {reserve}): {ctx} {:?}", r);
+                    if exp_ok {
+                        st.withdraws_ok += 1;
+                        vault -= amt;
+                        admin_bal += amt;
+                        net_deposited -= amt;
+                    } else if amt > 0 && amt <= vault {
+                        st.blocked_by_reserve += 1;
+                    }
                 }
             }
-            // set limit
-            12..=19 => {
+            // set limit (admin) or an attempt by the customer themself
+            12..=15 => {
                 let c = rng.pick(NC);
                 let lim = match rng.below(4) {
-                    0 => m.used[c],
-                    1 => m.used[c].saturating_sub(1),
+                    0 => used[c],
+                    1 => used[c].saturating_sub(1),
                     2 => rng.below(10_000),
-                    _ => m.used[c] + rng.below(5_000),
+                    _ => used[c] + rng.below(5_000),
                 };
-                let exp_ok = lim >= m.used[c];
-                let r = e.set_limit(&custs[c], lim);
-                assert_eq!(r.is_ok(), exp_ok, "set_limit {lim}: {ctx} {:?}", r);
-                if exp_ok {
-                    m.limit[c] = lim;
+                if rng.below(6) == 0 {
+                    let ix = e.set_limit_ix(&custs[c].key, &custs[c].key, lim);
+                    let r = e.send(ix, &[&custs[c].kp()]);
+                    assert!(r.is_err(), "customer set own limit: {ctx}");
+                } else {
+                    let exp_ok = lim >= used[c];
+                    let r = e.set_limit(&custs[c], lim);
+                    assert_eq!(r.is_ok(), exp_ok, "set_limit {lim}: {ctx} {:?}", r);
+                    if exp_ok {
+                        limit[c] = lim;
+                    }
                 }
             }
-            // authorize
-            20..=49 => {
+            // admin (de)activates a merchant, or the merchant tries to approve themself
+            16..=18 => {
+                let mi = rng.pick(NM);
+                let on = rng.below(3) != 0;
+                if rng.below(4) == 0 {
+                    let ix = e.set_active_ix(&merchs[mi].key, &merchs[mi].key, on);
+                    let r = e.send(ix, &[&merchs[mi].kp()]);
+                    assert!(r.is_err(), "merchant approved themself: {ctx}");
+                } else {
+                    ok(e.set_active(&merchs[mi], on));
+                    active[mi] = on;
+                }
+            }
+            // authorize a purchase
+            19..=44 => {
                 let c = rng.pick(NC);
                 let mi = rng.pick(NM);
-                let headroom = m.limit[c].saturating_sub(m.used[c]);
-                let amt = rng.amount(headroom.min(m.vault));
-                let term: i64 = match rng.below(8) {
-                    0 => 0,
-                    1 => -5,
-                    _ => 1 + rng.below(1_000_000) as i64,
-                };
-                // 1 in 12 tries to reuse an existing id
+                let headroom = limit[c].saturating_sub(used[c]);
+                let amt = rng.amount(headroom.min(vault));
                 let id = if rng.below(12) == 0 && next_id[c] > 1 {
                     1 + rng.below(next_id[c] - 1)
                 } else {
                     next_id[c]
                 };
-                let reuse = m.find(c, id).is_some();
+                let dup = purchases.iter().any(|p| p.cust == c && p.id == id);
+                let overdue = purchases.iter().any(|p| p.cust == c && p.status == ST_OVERDUE);
                 let exp_ok = amt > 0
-                    && term > 0
-                    && m.used[c].checked_add(amt).map_or(false, |n| n <= m.limit[c])
-                    && amt <= m.vault
-                    && !reuse;
-                let r = e.authorize(&custs[c], &merchs[mi], id, amt, term);
-                assert_eq!(r.is_ok(), exp_ok, "authorize c{c} m{mi} id{id} amt{amt} term{term}: {ctx} {:?}", r);
+                    && !dup
+                    && !overdue
+                    && active[mi]
+                    && used[c].checked_add(amt).map_or(false, |n| n <= limit[c])
+                    && amt <= vault;
+                let r = e.authorize(&custs[c], &merchs[mi], pid(id), amt);
+                assert_eq!(r.is_ok(), exp_ok, "authorize c{c} m{mi} id{id} amt{amt}: {ctx} {:?}", r);
                 if exp_ok {
-                    m.vault -= amt;
-                    m.merch_bal[mi] += amt;
-                    m.used[c] += amt;
-                    m.purchases.push(MPurchase { cust: c, merch: mi, id, amount: amt, repaid: 0, status: ST_ACTIVE });
+                    st.authorized += 1;
+                    vault -= amt;
+                    merch_bal[mi] += amt;
+                    used[c] += amt;
+                    let due_at = e.now() + period;
+                    purchases.push(MPurchase { cust: c, merch: mi, id, original: amt, outstanding: amt, repaid: 0, due_at, status: ST_OUTSTANDING });
                     if id == next_id[c] {
                         next_id[c] += 1;
                     }
-                    let p = e.purchase(&custs[c], id).unwrap();
-                    assert_eq!(p.due, e.now() + term, "due date: {ctx}");
-                } else if id == next_id[c] {
-                    assert!(e.purchase(&custs[c], id).is_none(), "ghost purchase: {ctx}");
+                } else if amt > 0 && dup {
+                    st.refused_duplicate += 1;
+                } else if amt > 0 && overdue {
+                    st.blocked_by_overdue += 1;
+                } else if amt > 0 && !active[mi] {
+                    st.refused_inactive_merchant += 1;
+                }
+                if !exp_ok && !dup && id == next_id[c] {
+                    assert!(e.purchase(&custs[c], pid(id)).is_none(), "ghost purchase: {ctx}");
                 }
             }
-            // repay
-            50..=69 => {
-                if m.purchases.is_empty() {
+            // repay (sometimes by the wrong wallet)
+            45..=64 => {
+                if purchases.is_empty() {
                     continue;
                 }
-                let i = rng.pick(m.purchases.len());
-                let p = m.purchases[i].clone();
-                let out = p.amount - p.repaid;
-                let amt = rng.amount(out);
-                // 1 in 10: a different customer tries to pay (must always fail)
+                // half the time go after an overdue purchase, and often pay it off exactly
+                let overdue_idx: Vec<usize> = purchases
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| p.status == ST_OVERDUE)
+                    .map(|(i, _)| i)
+                    .collect();
+                let i = if !overdue_idx.is_empty() && rng.below(2) == 0 {
+                    overdue_idx[rng.pick(overdue_idx.len())]
+                } else {
+                    rng.pick(purchases.len())
+                };
+                let p = purchases[i].clone();
+                let amt = if rng.below(3) == 0 { p.outstanding } else { rng.amount(p.outstanding) };
                 let payer = if rng.below(10) == 0 { (p.cust + 1) % NC } else { p.cust };
-                let exp_ok = payer == p.cust
-                    && amt > 0
-                    && p.status == ST_ACTIVE
-                    && amt <= out
-                    && amt <= m.cust_bal[payer];
-                let ix = e.repay_ix(&custs[payer], &custs[p.cust], p.id, amt);
+                let exp_ok = payer == p.cust && amt > 0 && amt <= p.outstanding && amt <= cust_bal[payer];
+                let ix = e.repay_ix(&custs[payer], &custs[p.cust].key, pid(p.id), amt);
                 let r = e.send(ix, &[&custs[payer].kp()]);
                 assert_eq!(r.is_ok(), exp_ok, "repay payer{payer} p{:?} amt{amt}: {ctx} {:?}", p, r);
                 if exp_ok {
-                    m.cust_bal[payer] -= amt;
-                    m.vault += amt;
-                    m.used[p.cust] -= amt;
-                    let q = &mut m.purchases[i];
+                    st.repaid_ok += 1;
+                    cust_bal[payer] -= amt;
+                    vault += amt;
+                    used[p.cust] -= amt;
+                    let q = &mut purchases[i];
+                    q.outstanding -= amt;
                     q.repaid += amt;
-                    if q.repaid == q.amount {
-                        q.status = ST_SETTLED;
+                    if q.outstanding == 0 {
+                        if q.status == ST_OVERDUE {
+                            st.overdue_cleared += 1;
+                        }
+                        q.status = ST_REPAID;
                     }
                 }
             }
-            // refund / cancel
-            70..=89 => {
-                if m.purchases.is_empty() {
+            // keeper flags an overdue purchase
+            65..=79 => {
+                if purchases.is_empty() {
                     continue;
                 }
-                let i = rng.pick(m.purchases.len());
-                let p = m.purchases[i].clone();
-                let out = p.amount - p.repaid;
-                // 1 in 8: the wrong merchant tries (must always fail)
-                let who = if rng.below(8) == 0 { (p.merch + 1) % NM } else { p.merch };
-                let cancel = rng.below(3) == 0;
-                if cancel {
-                    let exp_ok = who == p.merch && out > 0 && p.status == ST_ACTIVE && out <= m.merch_bal[who];
-                    let ix = e.refund_ix(&merchs[who], &custs[p.cust], p.id, None);
-                    let r = e.send(ix, &[&merchs[who].kp()]);
-                    assert_eq!(r.is_ok(), exp_ok, "cancel who{who} p{:?}: {ctx} {:?}", p, r);
-                    if exp_ok {
-                        m.merch_bal[who] -= out;
-                        m.vault += out;
-                        m.used[p.cust] -= out;
-                        let q = &mut m.purchases[i];
-                        q.repaid = q.amount;
-                        q.status = ST_REFUNDED;
-                    }
-                } else {
-                    let amt = rng.amount(out);
-                    let exp_ok = who == p.merch
-                        && amt > 0
-                        && p.status == ST_ACTIVE
-                        && amt <= out
-                        && amt <= m.merch_bal[who];
-                    let ix = e.refund_ix(&merchs[who], &custs[p.cust], p.id, Some(amt));
-                    let r = e.send(ix, &[&merchs[who].kp()]);
-                    assert_eq!(r.is_ok(), exp_ok, "refund who{who} p{:?} amt{amt}: {ctx} {:?}", p, r);
-                    if exp_ok {
-                        m.merch_bal[who] -= amt;
-                        m.vault += amt;
-                        m.used[p.cust] -= amt;
-                        let q = &mut m.purchases[i];
-                        q.repaid += amt;
-                        if q.repaid == q.amount {
-                            q.status = ST_REFUNDED;
-                        }
-                    }
+                let i = rng.pick(purchases.len());
+                let p = purchases[i].clone();
+                let exp_ok = p.status == ST_OUTSTANDING && p.outstanding > 0 && e.now() > p.due_at;
+                let r = e.mark_overdue(&custs[p.cust], pid(p.id));
+                assert_eq!(r.is_ok(), exp_ok, "mark_overdue p{:?}: {ctx} {:?}", p, r);
+                if exp_ok {
+                    st.marked_overdue += 1;
+                    purchases[i].status = ST_OVERDUE;
+                } else if p.status == ST_OUTSTANDING && p.outstanding > 0 {
+                    st.too_early_to_mark += 1;
                 }
             }
             // time passes
             _ => {
-                let t = e.now() + 1 + rng.below(5_000_000) as i64;
-                e.set_clock(t);
+                let jump = match rng.below(10) {
+                    0..=6 => rng.below(period as u64 / 20 + 1),
+                    7..=8 => rng.below(period as u64 / 2 + 1),
+                    _ => period as u64 / 2 + rng.below(period as u64 * 2),
+                };
+                e.set_clock(e.now() + 1 + jump as i64);
             }
         }
 
         // ── full-state reconciliation after EVERY step ─────────────────
-        assert_eq!(e.vault_balance(), m.vault, "vault: {ctx}");
-        assert_eq!(e.token_balance(&lp.ata), m.lp_bal, "lp: {ctx}");
-        assert_eq!(e.token_balance(&admin_dest.ata), m.admin_bal, "admin: {ctx}");
-        for (i, c) in custs.iter().enumerate() {
-            assert_eq!(e.token_balance(&c.ata), m.cust_bal[i], "cust{i} balance: {ctx}");
-            let cs = e.credit(c);
-            assert_eq!(cs.used, m.used[i], "cust{i} used: {ctx}");
-            assert_eq!(cs.limit, m.limit[i], "cust{i} limit: {ctx}");
-            // invariants independent of the model
-            assert!(cs.used <= cs.limit, "used > limit for cust{i}: {ctx}");
-            let debt: u64 = m.purchases.iter().filter(|p| p.cust == i).map(|p| p.amount - p.repaid).sum();
-            assert_eq!(cs.used, debt, "used != sum(outstanding) for cust{i}: {ctx}");
+        assert_eq!(e.vault_balance(), vault, "vault: {ctx}");
+        for (i, l) in lps.iter().enumerate() {
+            assert_eq!(e.token_balance(&l.ata), lp_bal[i], "lp{i} balance: {ctx}");
         }
-        for (i, mm) in merchs.iter().enumerate() {
-            assert_eq!(e.token_balance(&mm.ata), m.merch_bal[i], "merch{i} balance: {ctx}");
+        assert_eq!(e.token_balance(&admin_dest), admin_bal, "admin balance: {ctx}");
+        for (i, c) in custs.iter().enumerate() {
+            assert_eq!(e.token_balance(&c.ata), cust_bal[i], "cust{i} balance: {ctx}");
+            let cs = e.credit(c);
+            assert_eq!(cs.used, used[i], "cust{i} used: {ctx}");
+            assert_eq!(cs.limit, limit[i], "cust{i} limit: {ctx}");
+            assert!(cs.used <= cs.limit, "REQ-32 used > limit for cust{i}: {ctx}");
+            let debt: u64 = purchases.iter().filter(|p| p.cust == i).map(|p| p.outstanding).sum();
+            assert_eq!(cs.used, debt, "used != sum(outstanding) for cust{i}: {ctx}");
+            let n_overdue = purchases.iter().filter(|p| p.cust == i && p.status == ST_OVERDUE).count() as u32;
+            assert_eq!(cs.overdue, n_overdue, "overdue count for cust{i}: {ctx}");
+        }
+        for (i, m) in merchs.iter().enumerate() {
+            assert_eq!(e.token_balance(&m.ata), merch_bal[i], "merch{i} balance: {ctx}");
+            assert_eq!(e.merchant(m), Some((m.key, active[i])), "merch{i} active flag: {ctx}");
         }
         let sum = e.vault_balance()
-            + e.token_balance(&lp.ata)
-            + e.token_balance(&admin_dest.ata)
+            + lps.iter().map(|l| e.token_balance(&l.ata)).sum::<u64>()
+            + e.token_balance(&admin_dest)
+            + e.token_balance(&stranger.ata)
             + custs.iter().map(|c| e.token_balance(&c.ata)).sum::<u64>()
-            + merchs.iter().map(|c| e.token_balance(&c.ata)).sum::<u64>();
+            + merchs.iter().map(|m| e.token_balance(&m.ata)).sum::<u64>();
         assert_eq!(sum, total_tokens, "token conservation: {ctx}");
-        for p in &m.purchases {
-            let on = e.purchase(&custs[p.cust], p.id).expect("purchase vanished");
-            assert_eq!((on.amount, on.repaid, on.status), (p.amount, p.repaid, p.status), "purchase {:?}: {ctx}", p);
-            assert!(on.repaid <= on.amount);
+        // idle cash + everything lent out == what providers put in, less admin withdrawals
+        assert_eq!(e.vault_balance() + used.iter().sum::<u64>(), net_deposited, "solvency identity: {ctx}");
+        for p in &purchases {
+            let on = e.purchase(&custs[p.cust], pid(p.id)).expect("purchase vanished");
+            assert_eq!(
+                (on.original, on.outstanding, on.repaid, on.status, on.due_at),
+                (p.original, p.outstanding, p.repaid, p.status, p.due_at),
+                "purchase {:?}: {ctx}", p
+            );
+            assert_eq!(on.original, on.outstanding + on.repaid, "REQ-33/34 books balance: {ctx}");
+            assert_eq!((on.customer, on.merchant, on.id), (custs[p.cust].key, merchs[p.merch].key, pid(p.id)), "identity: {ctx}");
         }
     }
+    st
 }
 
 #[test]
-fn fuzz_seed_1() { run_fuzz(0x9E3779B97F4A7C15, 600); }
+fn fuzz_seed_1() { let _ = run_fuzz(0x9E3779B97F4A7C15, 600); }
 #[test]
-fn fuzz_seed_2() { run_fuzz(0xD1B54A32D192ED03, 600); }
+fn fuzz_seed_2() { let _ = run_fuzz(0xD1B54A32D192ED03, 600); }
 #[test]
-fn fuzz_seed_3() { run_fuzz(0xA24BAED4963EE407, 600); }
+fn fuzz_seed_3() { let _ = run_fuzz(0xA24BAED4963EE407, 600); }
 #[test]
-fn fuzz_seed_4() { run_fuzz(0x1234567, 600); }
+fn fuzz_seed_4() { let _ = run_fuzz(0x1234567, 600); }
 #[test]
-fn fuzz_seed_5() { run_fuzz(0xDEADBEEFCAFE, 600); }
+fn fuzz_seed_5() { let _ = run_fuzz(0xDEADBEEFCAFE, 600); }
 #[test]
-fn fuzz_seed_6() { run_fuzz(0x0BAD5EED, 600); }
+fn fuzz_seed_6() { let _ = run_fuzz(0x0BAD5EED, 600); }
 #[test]
-fn fuzz_seed_7() { run_fuzz(0xFEEDFACE, 600); }
+fn fuzz_seed_7() { let _ = run_fuzz(0xFEEDFACE, 600); }
 #[test]
-fn fuzz_seed_8() { run_fuzz(0x5555AAAA, 600); }
+fn fuzz_seed_8() { let _ = run_fuzz(0x5555AAAA, 600); }
+
+/// The fuzzer is only convincing if it reaches the interesting branches. Coverage is
+/// asserted in aggregate over several seeds (one seed may legitimately miss a rare branch).
+#[test]
+fn fuzz_reaches_every_interesting_branch() {
+    let mut t = FuzzStats::default();
+    for seed in [0x9E3779B97F4A7C15u64, 0xD1B54A32D192ED03, 0xA24BAED4963EE407, 0x1234567, 0xDEADBEEFCAFE, 0x0BAD5EED] {
+        let s = run_fuzz(seed, 600);
+        t.deposits += s.deposits;
+        t.withdraws_ok += s.withdraws_ok;
+        t.blocked_by_reserve += s.blocked_by_reserve;
+        t.authorized += s.authorized;
+        t.blocked_by_overdue += s.blocked_by_overdue;
+        t.refused_inactive_merchant += s.refused_inactive_merchant;
+        t.refused_duplicate += s.refused_duplicate;
+        t.marked_overdue += s.marked_overdue;
+        t.too_early_to_mark += s.too_early_to_mark;
+        t.repaid_ok += s.repaid_ok;
+        t.overdue_cleared += s.overdue_cleared;
+    }
+    println!("aggregate coverage: {t:?}");
+    assert!(t.deposits > 20 && t.withdraws_ok > 10 && t.authorized > 80 && t.repaid_ok > 60, "{t:?}");
+    assert!(t.blocked_by_reserve > 8, "reserve under-exercised: {t:?}");
+    assert!(t.marked_overdue > 5 && t.too_early_to_mark > 3, "overdue flagging under-exercised: {t:?}");
+    assert!(t.blocked_by_overdue > 3, "overdue block under-exercised: {t:?}");
+    assert!(t.overdue_cleared > 2, "overdue clearing under-exercised: {t:?}");
+    assert!(t.refused_inactive_merchant > 3 && t.refused_duplicate > 1, "{t:?}");
+}
 
 /// Longer soak run: `cargo test --test brute fuzz_soak -- --ignored`.
 /// Tune with SOAK_SEEDS (default 10) and SOAK_STEPS (default 1000).
@@ -1661,6 +1822,6 @@ fn fuzz_soak() {
     let seeds: u64 = std::env::var("SOAK_SEEDS").ok().and_then(|v| v.parse().ok()).unwrap_or(10);
     let steps: usize = std::env::var("SOAK_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or(1_000);
     for s in 0..seeds {
-        run_fuzz(0x9E3779B97F4A7C15u64.wrapping_mul(s + 11), steps);
+        let _ = run_fuzz(0x9E3779B97F4A7C15u64.wrapping_mul(s + 11), steps);
     }
 }

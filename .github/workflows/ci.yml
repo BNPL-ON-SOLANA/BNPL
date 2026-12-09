@@ -55,3 +55,68 @@ jobs:
           else
             exit 0
           fi
+
+
+# Host toolchain for the Rust tests (see rust-toolchain.toml).
+      - name: Install Rust 1.97.1 (program lane)
+        if: matrix.name == 'program'
+        run: rustup toolchain install 1.97.1 --profile minimal
+
+      # Solana's SBF compiler. Recipe verified locally: platform-tools v1.58 builds
+      # this program and the result loads in litesvm 0.18.3. Keep the version in step
+      # with the Solana tools you build with locally.
+      - name: Cache Solana platform-tools (program lane)
+        if: matrix.name == 'program'
+        id: pt-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/platform-tools
+          key: platform-tools-v1.58-linux-x86_64
+
+      - name: Download Solana platform-tools (program lane)
+        if: matrix.name == 'program' && steps.pt-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/platform-tools
+          curl -sSfL https://github.com/anza-xyz/platform-tools/releases/download/v1.58/platform-tools-linux-x86_64.tar.bz2 \
+            | tar -xj -C ~/platform-tools
+
+      - name: Build program .so (program lane)
+        if: matrix.name == 'program'
+        working-directory: program
+        run: |
+          PT="$HOME/platform-tools"
+          RUSTC="$PT/rust/bin/rustc" PATH="$PT/rust/bin:$PT/llvm/bin:$PATH" \
+            "$PT/rust/bin/cargo" build --release --target sbpf-solana-solana -p bnpl_program --lib
+          mkdir -p target/deploy
+          cp target/sbpf-solana-solana/release/bnpl_program.so target/deploy/bnpl_program.so
+
+      # The Rust brute suite needs only the .so above, not the Anchor CLI.
+      - name: Rust brute tests (program lane)
+        if: matrix.name == 'program'
+        working-directory: program
+        run: cargo test -p bnpl_program --test brute
+
+      # TODO(you): litesvm.test.ts reads target/idl/bnpl_program.json, which only
+      # `anchor build` produces. Install the Anchor CLI here, pinned to the version
+      # in Cargo.toml (1.2.1), following the official Anchor install docs. I could not
+      # verify current install commands, so I have not written them for you.
+      #   - name: Install Anchor (program lane)
+      #     if: matrix.name == 'program'
+      #     run: ...
+      - name: Generate IDL (program lane)
+        if: matrix.name == 'program'
+        working-directory: program
+        run: anchor build
+
+      # ------------------------------------------------------------------ all lanes
+      - name: Test lane
+        shell: bash
+        run: |
+          if [ ! -d "${{ matrix.path }}" ]; then exit 0; fi
+          if [ -f "${{ matrix.path }}/package.json" ]; then
+            npm run "${{ matrix.test }}" --prefix "${{ matrix.path }}"
+          elif [ -f "${{ matrix.path }}/Cargo.toml" ]; then
+            cargo test --manifest-path "${{ matrix.path }}/Cargo.toml"
+          else
+            exit 0
+          fi

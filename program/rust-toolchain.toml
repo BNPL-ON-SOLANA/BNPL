@@ -1,0 +1,9 @@
+# Host-side toolchain for `cargo test` (litesvm 0.18.3 and the agave 4.x crates
+# declare rust-version = "1.97.1").
+#
+# Do NOT raise `rust-version` in the workspace Cargo.toml to match: the SBF
+# compiler that builds the on-chain program is older than 1.97.1, and cargo would
+# refuse to build the program.
+[toolchain]
+channel = "1.97.1"
+profile = "minimal"

@@ -1,63 +1,67 @@
-use crate::errors::BnplError;
-
-pub const PURCHASE_ACTIVE: u8 = 1;
-pub const PURCHASE_SETTLED: u8 = 2;
-pub const PURCHASE_REFUNDED: u8 = 3;
 use anchor_lang::prelude::*;
 
+/// Singleton pool configuration. PDA seeds: ["pool"].
 #[account]
 pub struct PoolConfig {
     pub admin: Pubkey,
     pub settlement_mint: Pubkey,
-    pub vault: Pubkey,
-    pub pool_bump: u8,
-    pub vault_authority_bump: u8,
-    pub vault_bump: u8,
+    pub vault_token_account: Pubkey,
+    pub repayment_period_seconds: i64,
+    pub minimum_liquidity_reserve: u64,
+    pub bump: u8,
 }
 impl PoolConfig {
-    pub const SPACE: usize = 8 + 32 * 3 + 3;
+    pub const SPACE: usize = 8 + 32 * 3 + 8 + 8 + 1;
 }
 
+/// PDA seeds: ["credit", customer].
 #[account]
 pub struct CustomerCreditAccount {
-    pub pool: Pubkey,
     pub owner: Pubkey,
-    pub limit: u64,
-    pub used_amount: u64,
+    pub credit_limit: u64,
+    pub used_credit: u64,
+    /// Number of purchases currently flagged overdue. While non-zero the customer
+    /// cannot authorize new purchases. (Addition to the spec, for due-date enforcement.)
+    pub overdue_count: u32,
     pub bump: u8,
 }
 impl CustomerCreditAccount {
-    pub const SPACE: usize = 8 + 32 * 2 + 8 * 2 + 1;
+    pub const SPACE: usize = 8 + 32 + 8 + 8 + 4 + 1;
 }
 
+/// PDA seeds: ["merchant", merchant_wallet].
 #[account]
 pub struct MerchantAccount {
-    pub pool: Pubkey,
-    pub authority: Pubkey,
-    pub settlement_account: Pubkey,
+    pub owner: Pubkey,
+    /// Set by the administrator; only active merchants can receive BNPL settlement.
+    pub active: bool,
     pub bump: u8,
 }
 impl MerchantAccount {
-    pub const SPACE: usize = 8 + 32 * 3 + 1;
+    pub const SPACE: usize = 8 + 32 + 1 + 1;
 }
 
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PurchaseStatus {
+    Outstanding,
+    Repaid,
+    /// Past its due date and flagged by `mark_overdue`. Still repayable.
+    Overdue,
+}
+
+/// PDA seeds: ["purchase", customer, purchase_id].
 #[account]
 pub struct PurchaseRecord {
-    pub pool: Pubkey,
-    pub credit_account: Pubkey,
+    pub customer: Pubkey,
     pub merchant: Pubkey,
-    pub id: u64,
-    pub amount: u64,
-    pub repaid_amount: u64,
-    pub due_date: i64,
-    pub status: u8,
+    pub purchase_id: [u8; 16],
+    pub original_amount: u64,
+    pub outstanding_debt: u64,
+    pub amount_repaid: u64,
+    pub due_at: i64,
+    pub status: PurchaseStatus,
     pub bump: u8,
 }
 impl PurchaseRecord {
-    pub const SPACE: usize = 8 + 32 * 3 + 8 * 4 + 2;
-    pub fn outstanding(&self) -> Result<u64> {
-        self.amount
-            .checked_sub(self.repaid_amount)
-            .ok_or(BnplError::MathOverflow.into())
-    }
+    pub const SPACE: usize = 8 + 32 + 32 + 16 + 8 + 8 + 8 + 8 + 1 + 1;
 }
