@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { parseCheckoutPaymentRequest } from "../../src/lib/solana-pay/payment-request";
+import { CheckoutCreditPanel } from "./CheckoutCreditPanel";
 import styles from "./checkout.module.css";
 
 function CheckoutContent() {
@@ -48,13 +49,13 @@ function CheckoutContent() {
         </section>
         <section className={styles.card}>
           <h2>BNPL payment terms</h2>
-          <div className={styles.detailRow}><span>Available credit</span><strong>Not verified</strong></div>
+          <CheckoutCreditPanel key={JSON.stringify(request)} request={request} />
           <div className={styles.detailRow}><span>Repayment schedule</span><strong>Not available</strong></div>
           <div className={styles.detailRow}><span>Due dates</span><strong>Not available</strong></div>
           <div className={styles.detailRow}><span>Fees</span><strong>Not confirmed</strong></div>
           <div className={styles.detailRow}><span>Total amount owed</span><strong>Not confirmed</strong></div>
           <div className={styles.warning}>Payment authorization is disabled until the backend verifies the order, available credit, settlement currency and repayment terms.</div>
-          <button type="button" disabled className={styles.disabledButton}>Authorize BNPL payment — unavailable</button>
+          <button type="button" disabled className={styles.disabledButton}>Authorize BNPL payment - unavailable</button>
           <Link href="/customer" className={styles.primaryButton}>Open customer dashboard</Link>
           <Link href="/merchant" className={styles.secondaryButton}>Return to merchant dashboard</Link>
         </section>
@@ -62,7 +63,7 @@ function CheckoutContent() {
       <section className={styles.notice}>
         <h3>Development and security notice</h3>
         <p>This page displays unverified information supplied through the checkout URL. These details do not prove that an order exists or that the merchant has authorized it.</p>
-        <p>No blockchain transaction is created, signed or submitted. No funds are transferred and no repayment obligation is established.</p>
+        <p>Credit checks are advisory and read-only. No blockchain transaction is created, signed or submitted. No funds are transferred and no repayment obligation is established.</p>
         <p>The settlement mint, decimal conversion, fees and repayment terms must be confirmed before enabling payment authorization.</p>
       </section>
     </main>

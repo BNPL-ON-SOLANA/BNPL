@@ -31,3 +31,9 @@
 .notice p:last-child { margin-bottom: 0; }
 .error { margin: 0; padding: 16px; border: 1px solid #7f3030; border-radius: 10px; background: #321d26; color: #fca5a5; line-height: 1.6; }
 @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } .page { padding: 32px 16px 48px; } .card { padding: 20px; } }
+.creditPanel { display: grid; gap: 14px; padding: 16px; border: 1px solid #414b63; border-radius: 12px; background: #101522; min-width: 0; }
+.creditPanel h3, .creditPanel p { margin: 0; }
+.creditPanel code { overflow-wrap: anywhere; font-size: .8rem; color: #c4b5fd; }
+.creditPanel button { cursor: pointer; }
+.creditPanel button:disabled { cursor: not-allowed; opacity: .6; }
+.creditSuccess { color: #86efac; line-height: 1.6; }
