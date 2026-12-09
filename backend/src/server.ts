@@ -5,6 +5,7 @@ import { ApiError } from "./errors/api-error.js";
 import { healthRouter } from "./routes/health.js";
 import { createPayRouter } from "./routes/pay.js";
 import { createPurchaseRouter } from "./routes/purchases.js";
+import { createSetupRouter } from "./routes/setup.js";
 import { SqlitePurchaseStore, type PurchaseStore } from "./services/purchase-store.js";
 import { MockChainReader } from "./chain/reader.js";
 import type { ChainReader } from "./chain/reader.js";
@@ -27,6 +28,7 @@ export function createApp(options: BackendOptions = {}) {
   app.use(healthRouter);
   app.use(createPayRouter(resolvedOptions));
   app.use(createPurchaseRouter(resolvedOptions));
+  app.use(createSetupRouter(resolvedOptions));
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
     if (typeof error === "object" && error !== null && "type" in error && error.type === "entity.parse.failed") {
       response.status(400).json({ error: { code: "MALFORMED_JSON", message: "Request body is not valid JSON" } });

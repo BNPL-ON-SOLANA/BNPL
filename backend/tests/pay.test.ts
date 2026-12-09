@@ -47,9 +47,15 @@ describe("Solana Pay request", () => {
   });
 
   it("builds a real mode transaction with a fetched blockhash", async () => {
-    const response = await request(createApp({ chainMode: "real", connection: { getLatestBlockhash: async () => ({ blockhash: account }) } as any })).post("/pay/demo-merchant").query({ amount: 10, reference: "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ" }).send({ account });
+    const response = await request(createApp({ chainMode: "real", connection: { getLatestBlockhash: async () => ({ blockhash: account }), getAccountInfo: async () => ({ data: Buffer.alloc(0) }) } as any })).post("/pay/demo-merchant").query({ amount: 10, reference: "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ" }).send({ account });
     expect(response.status).toBe(200);
     expect(response.body.transaction).toBeTypeOf("string");
+  });
+
+  it("refuses real payment when the merchant token account is missing", async () => {
+    const response = await request(createApp({ chainMode: "real", connection: { getLatestBlockhash: async () => ({ blockhash: account }), getAccountInfo: async () => null } as any })).post("/pay/demo-merchant").query({ amount: 10, reference: "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ" }).send({ account });
+    expect(response.status).toBe(422);
+    expect(response.body.error.code).toBe("MERCHANT_TOKEN_ACCOUNT_MISSING");
   });
 
   it("rejects a reference that has no pending order", async () => {

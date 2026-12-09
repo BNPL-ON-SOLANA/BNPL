@@ -4,7 +4,7 @@ import { z } from "zod";
 import { ApiError } from "../errors/api-error.js";
 import { advisoryCreditCheck } from "../services/credit-check.js";
 import { MerchantService } from "../services/merchant-service.js";
-import { buildAuthorizePurchase } from "../chain/builders.js";
+import { buildAuthorizePurchase, deriveMerchantTokenAccount } from "../chain/builders.js";
 import type { ChainReader } from "../chain/reader.js";
 import { MockChainReader } from "../chain/reader.js";
 import type { PurchaseStore } from "../services/purchase-store.js";
@@ -75,6 +75,10 @@ payRouter.post("/pay/:merchantId", async (request, response, next) => {
       throw new ApiError(422, decision.reason, `Advisory credit check refused: ${decision.reason}`);
     }
     // The real check reads merchant.settlement_account from chain once the IDL exists.
+    if (chainMode === "real") {
+      const merchantTokenAccount = deriveMerchantTokenAccount(merchant.wallet, settlementMint);
+      if (!(await connection?.getAccountInfo(merchantTokenAccount))) throw new ApiError(422, "MERCHANT_TOKEN_ACCOUNT_MISSING", "Merchant associated token account does not exist");
+    }
     const recentBlockhash = chainMode === "real" ? (await connection?.getLatestBlockhash())?.blockhash : new PublicKey("SysvarRecentB1ockHashes11111111111111111111").toBase58();
     if (!recentBlockhash) throw new ApiError(502, "RPC_ERROR", "Unable to fetch a recent blockhash");
     const built = buildAuthorizePurchase({ customer, merchant: merchant.wallet, settlementMint, amount: BigInt(parsedQuery.data.amount), recentBlockhash, reference, programId });
