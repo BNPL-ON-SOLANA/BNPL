@@ -1,4 +1,4 @@
-﻿
+
 /**
  * BNPL on Solana Pay
  * Frontend backend API client
@@ -23,26 +23,6 @@ const API_BASE_URL = (
 ).replace(/\/+$/, "");
 
 const REQUEST_TIMEOUT_MS = 10000;
-
-/**
- * Preserve the original mock offer functionality.
- */
-
-export type MockOffer = {
-  id: string;
-  title: string;
-  amount: number;
-};
-
-export async function getMockOffers(): Promise<MockOffer[]> {
-  return [
-    {
-      id: "mock offer",
-      title: "Example offer",
-      amount: 100,
-    },
-  ];
-}
 
 /**
  * Structured API error.
