@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
-import { buildDepositLiquidity, buildInitializePool, buildRegisterMerchant, buildSetCreditLimit, buildSetMerchantActive, buildWithdrawLiquidity } from "../src/chain/builders.js";
+import { buildAuthorizePurchase, buildCreateCustomerCredit, buildDepositLiquidity, buildInitializePool, buildRegisterMerchant, buildRepayPurchase, buildSetCreditLimit, buildSetMerchantActive, buildWithdrawLiquidity } from "../src/chain/builders.js";
 import { PROGRAM_ID } from "../src/chain/contract.js";
 import { findPoolPda } from "../src/chain/pda.js";
 import { RealChainReader } from "../src/chain/reader.js";
@@ -35,15 +35,16 @@ async function send(transaction: ReturnType<typeof buildInitializePool>["transac
 
 async function main() {
   await assertAllowedNetwork();
-  const admin = readKeypair("ADMIN_KEYPAIR");
+  const adminCommands = ["init-pool", "deposit", "withdraw", "activate-merchant", "set-limit"];
+  const admin = adminCommands.includes(command ?? "") ? readKeypair("ADMIN_KEYPAIR") : undefined;
   if (command === "init-pool") {
-    await send(buildInitializePool({ admin: admin.publicKey, settlementMint, repaymentPeriodSeconds: amount(0), minimumLiquidityReserve: amount(1), recentBlockhash: admin.publicKey.toBase58(), programId }).transaction, admin);
+    await send(buildInitializePool({ admin: admin!.publicKey, settlementMint, repaymentPeriodSeconds: amount(0), minimumLiquidityReserve: amount(1), recentBlockhash: admin!.publicKey.toBase58(), programId }).transaction, admin!);
     print(await reader.getPoolConfig());
   } else if (command === "deposit") {
-    await send(buildDepositLiquidity({ provider: admin.publicKey, settlementMint, amount: amount(0), recentBlockhash: admin.publicKey.toBase58(), programId }).transaction, admin);
+    await send(buildDepositLiquidity({ provider: admin!.publicKey, settlementMint, amount: amount(0), recentBlockhash: admin!.publicKey.toBase58(), programId }).transaction, admin!);
     print(await reader.getPoolConfig());
   } else if (command === "withdraw") {
-    await send(buildWithdrawLiquidity({ admin: admin.publicKey, settlementMint, amount: amount(0), recentBlockhash: admin.publicKey.toBase58(), programId }).transaction, admin);
+    await send(buildWithdrawLiquidity({ admin: admin!.publicKey, settlementMint, amount: amount(0), recentBlockhash: admin!.publicKey.toBase58(), programId }).transaction, admin!);
     print(await reader.getPoolConfig());
   } else if (command === "register-merchant") {
     const merchant = readKeypair("MERCHANT_KEYPAIR");
@@ -51,12 +52,31 @@ async function main() {
     print(await reader.getMerchantAccount(merchant.publicKey));
   } else if (command === "activate-merchant") {
     const merchant = wallet(0, process.env.MERCHANT_WALLET);
-    await send(buildSetMerchantActive({ admin: admin.publicKey, merchant, active: true, recentBlockhash: admin.publicKey.toBase58(), programId }).transaction, admin);
+    await send(buildSetMerchantActive({ admin: admin!.publicKey, merchant, active: true, recentBlockhash: admin!.publicKey.toBase58(), programId }).transaction, admin!);
     print(await reader.getMerchantAccount(merchant));
   } else if (command === "set-limit") {
     const customer = wallet(0);
-    await send(buildSetCreditLimit({ admin: admin.publicKey, customer, newLimit: amount(1), recentBlockhash: admin.publicKey.toBase58(), programId }).transaction, admin);
+    await send(buildSetCreditLimit({ admin: admin!.publicKey, customer, newLimit: amount(1), recentBlockhash: admin!.publicKey.toBase58(), programId }).transaction, admin!);
     print(await reader.getCreditAccount(customer));
+  } else if (command === "create-credit") {
+    const customer = readKeypair("CUSTOMER_KEYPAIR");
+    const latest = await connection.getLatestBlockhash("confirmed");
+    await send(buildCreateCustomerCredit(customer.publicKey, latest.blockhash, programId).transaction, customer);
+    print(await reader.getCreditAccount(customer.publicKey));
+  } else if (command === "buy") {
+    const customer = readKeypair("CUSTOMER_KEYPAIR");
+    const merchant = new PublicKey(required("MERCHANT_WALLET"));
+    const latest = await connection.getLatestBlockhash("confirmed");
+    const built = buildAuthorizePurchase({ customer: customer.publicKey, merchant, settlementMint, amount: amount(0), recentBlockhash: latest.blockhash, programId });
+    await send(built.transaction, customer);
+    print({ purchaseId: Buffer.from(built.purchaseId!).toString("hex"), purchase: await reader.getPurchaseRecord(customer.publicKey, built.purchaseId!) });
+  } else if (command === "repay") {
+    const customer = readKeypair("CUSTOMER_KEYPAIR");
+    const purchaseId = Buffer.from(args[0] ?? "", "hex");
+    const latest = await connection.getLatestBlockhash("confirmed");
+    const built = buildRepayPurchase({ customer: customer.publicKey, settlementMint, amount: amount(1), purchaseId, recentBlockhash: latest.blockhash, programId });
+    await send(built.transaction, customer);
+    print({ purchase: await reader.getPurchaseRecord(customer.publicKey, purchaseId), credit: await reader.getCreditAccount(customer.publicKey) });
   } else if (command === "status") {
     const pool = await reader.getPoolConfig();
     const vaultBalance = await reader.getVaultBalance();

@@ -75,4 +75,13 @@ describe("real chain reader errors", () => {
     expect(await errorCode(() => reader.confirmPurchase("sig", order))).toBe("ORDER_MISMATCH");
     expect(connection.getAccountInfo).toHaveBeenLastCalledWith(findPurchasePda(customer, Buffer.from(order.purchaseId, "hex"), program));
   });
+
+  it("loads a decoded purchase record for customer commands", async () => {
+    const purchaseData = Buffer.concat([Buffer.from(accountDiscriminator("PurchaseRecord")), customer.toBuffer(), customer.toBuffer(), Buffer.from(order.purchaseId, "hex"), u64(50n), u64(50n), u64(0n), i64(1000n), Buffer.from([0, 1])]);
+    const connection = { getAccountInfo: vi.fn().mockResolvedValue({ data: purchaseData }) } as any;
+    const reader = new RealChainReader(connection, program, customer);
+    const record = await reader.getPurchaseRecord(customer, Buffer.from(order.purchaseId, "hex"));
+    expect(record.original_amount).toBe(50n);
+    expect(record.status).toBe("Outstanding");
+  });
 });

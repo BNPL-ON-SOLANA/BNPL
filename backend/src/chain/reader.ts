@@ -65,6 +65,11 @@ export class RealChainReader implements ChainReader {
     const info = await this.getAccountInfo(findMerchantPda(merchant, this.programId));
     return info ? decodeMerchantAccount(info) : null;
   }
+  async getPurchaseRecord(customer: PublicKey, purchaseId: Uint8Array) {
+    const info = await this.getAccountInfo(findPurchasePda(customer, purchaseId, this.programId));
+    if (!info) throw new ApiError(404, "PURCHASE_NOT_FOUND", "Purchase record does not exist");
+    return decodePurchaseRecord(info);
+  }
   async confirmPurchase(signature: string, order: PendingOrder): Promise<PurchaseState> {
     const transaction = await this.getValidTransaction(signature);
     const accountKeys = transaction.transaction.message.accountKeys.map((account) => account.pubkey.toBase58());
