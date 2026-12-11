@@ -3,11 +3,14 @@ import { describe, expect, it, vi } from "vitest";
 import { RealChainReader } from "../src/chain/reader.js";
 import { ApiError } from "../src/errors/api-error.js";
 import type { PendingOrder } from "../src/services/purchase-store.js";
+import { accountDiscriminator, findPurchasePda } from "../src/chain/pda.js";
 
 const customer = new PublicKey("11111111111111111111111111111111");
 const reference = new PublicKey("BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ");
 const program = new PublicKey("ComputeBudget111111111111111111111111111111");
 const order: PendingOrder = { reference: reference.toBase58(), purchaseId: "00".repeat(16), amount: "50", merchant: customer.toBase58(), customer: customer.toBase58(), createdAt: 100 };
+const u64 = (value: bigint) => { const buffer = Buffer.alloc(8); buffer.writeBigUInt64LE(value); return buffer; };
+const i64 = (value: bigint) => { const buffer = Buffer.alloc(8); buffer.writeBigInt64LE(value); return buffer; };
 
 function fakeConnection(transaction: unknown) {
   return { getParsedTransaction: vi.fn().mockResolvedValue(transaction) } as any;
@@ -42,5 +45,43 @@ describe("real chain reader errors", () => {
     expect(await errorCode(() => missing.findPendingOrderReference("sig", [order]))).toBe("REFERENCE_MISSING");
     const mismatch = new RealChainReader(fakeConnection(transaction([reference, customer], program)), program, customer);
     expect(await errorCode(() => mismatch.confirmPurchase("sig", order))).toBe("SIGNER_MISMATCH");
+  });
+
+  it("reads pool, vault, credit, and merchant accounts", async () => {
+    const poolData = Buffer.concat([Buffer.from(accountDiscriminator("PoolConfig")), customer.toBuffer(), customer.toBuffer(), customer.toBuffer(), i64(3600n), u64(5n), Buffer.from([1])]);
+    const creditData = Buffer.concat([Buffer.from(accountDiscriminator("CustomerCreditAccount")), customer.toBuffer(), u64(100n), u64(20n), Buffer.from([0, 0, 0, 0, 2])]);
+    const merchantData = Buffer.concat([Buffer.from(accountDiscriminator("MerchantAccount")), customer.toBuffer(), Buffer.from([1, 3])]);
+    const connection = { getAccountInfo: vi.fn().mockResolvedValue(poolData.length ? { data: poolData } : null), getTokenAccountBalance: vi.fn().mockResolvedValue({ value: { amount: "42" } }) } as any;
+    const reader = new RealChainReader(connection, program, customer);
+    expect((await reader.getPoolConfig()).minimum_liquidity_reserve).toBe(5n);
+    expect(await reader.getVaultBalance()).toBe(42n);
+    connection.getAccountInfo.mockResolvedValueOnce({ data: creditData });
+    expect((await reader.getCreditAccount(customer))?.used_credit).toBe(20n);
+    connection.getAccountInfo.mockResolvedValueOnce({ data: merchantData });
+    expect((await reader.getMerchantAccount(customer))?.active).toBe(true);
+  });
+
+  it("returns null for missing credit and merchant accounts", async () => {
+    const connection = { getAccountInfo: vi.fn().mockResolvedValue(null) } as any;
+    const reader = new RealChainReader(connection, program, customer);
+    expect(await reader.getCreditAccount(customer)).toBeNull();
+    expect(await reader.getMerchantAccount(customer)).toBeNull();
+  });
+
+  it("rejects a purchase record mismatch", async () => {
+    const purchaseData = Buffer.concat([Buffer.from(accountDiscriminator("PurchaseRecord")), customer.toBuffer(), reference.toBuffer(), Buffer.from(order.purchaseId, "hex"), u64(99n), u64(99n), u64(0n), i64(1000n), Buffer.from([0, 1])]);
+    const connection = { getParsedTransaction: vi.fn().mockResolvedValue(transaction([customer, reference], program)), getAccountInfo: vi.fn().mockResolvedValue({ data: purchaseData }) } as any;
+    const reader = new RealChainReader(connection, program, customer);
+    expect(await errorCode(() => reader.confirmPurchase("sig", order))).toBe("ORDER_MISMATCH");
+    expect(connection.getAccountInfo).toHaveBeenLastCalledWith(findPurchasePda(customer, Buffer.from(order.purchaseId, "hex"), program));
+  });
+
+  it("loads a decoded purchase record for customer commands", async () => {
+    const purchaseData = Buffer.concat([Buffer.from(accountDiscriminator("PurchaseRecord")), customer.toBuffer(), customer.toBuffer(), Buffer.from(order.purchaseId, "hex"), u64(50n), u64(50n), u64(0n), i64(1000n), Buffer.from([0, 1])]);
+    const connection = { getAccountInfo: vi.fn().mockResolvedValue({ data: purchaseData }) } as any;
+    const reader = new RealChainReader(connection, program, customer);
+    const record = await reader.getPurchaseRecord(customer, Buffer.from(order.purchaseId, "hex"));
+    expect(record.original_amount).toBe(50n);
+    expect(record.status).toBe("Outstanding");
   });
 });

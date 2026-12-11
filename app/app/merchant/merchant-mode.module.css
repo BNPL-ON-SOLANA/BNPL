@@ -1,0 +1,93 @@
+
+.modePanel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 26px;
+  border: 1px solid #30384c;
+  border-radius: 18px;
+  background: #171d2d;
+  color: #f1f5f9;
+}
+
+.modePanel h2 {
+  margin: 0;
+  font-size: 1.4rem;
+  font-weight: 700;
+}
+
+.modePanel p {
+  margin: 0;
+  color: #a7b0c5;
+  line-height: 1.6;
+}
+
+.modePanel small {
+  color: #94a3b8;
+  line-height: 1.6;
+}
+
+.modeButtons {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.modeButton,
+.activeButton {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 56px;
+  padding: 14px 20px;
+  border: 1px solid #3b465c;
+  border-radius: 12px;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    background 150ms ease,
+    border-color 150ms ease;
+}
+
+.modeButton {
+  background: #101525;
+  color: #e2e8f0;
+}
+
+.modeButton:hover {
+  background: #20283a;
+  border-color: #a78bfa;
+}
+
+.activeButton {
+  background: #7c3aed;
+  border-color: #a78bfa;
+  color: #ffffff;
+}
+
+.activeButton:hover {
+  background: #6d28d9;
+}
+
+.modeButton:focus-visible,
+.activeButton:focus-visible {
+  outline: 2px solid #c4b5fd;
+  outline-offset: 3px;
+}
+
+@media (max-width: 600px) {
+  .modePanel {
+    padding: 18px;
+  }
+
+  .modeButtons {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modeButton,
+  .activeButton {
+    transition: none;
+  }
+}

@@ -48,15 +48,29 @@ The credit check is advisory only. The on chain program is final.
 
 The required names are `RPC_URL`, `PROGRAM_ID`, `POOL_ADDRESS`, `SETTLEMENT_MINT`, and `CHAIN_MODE`.
 
+`MERCHANT_WALLET` is also required when `CHAIN_MODE=real`.
+
 The optional names are `PORT`, `DB_PATH`, `PENDING_ORDER_TTL_SECONDS`, and `PENDING_ORDER_GRACE_SECONDS`.
 
 The pending order TTL defaults to 900 seconds.
 
 The pending order grace period defaults to 3600 seconds.
 
-Mock mode uses fake chain responses and supports unsigned placeholder transactions.
+Mock mode uses fake chain responses and a fixed placeholder blockhash.
 
-Real mode uses RPC for transaction checks. Payment transaction construction returns 501 until real builders exist.
+Real mode uses devnet RPC for account reads, transaction checks, blockhashes, and unsigned transaction construction.
+
+For real mode, set the program ID, pool address, settlement mint, merchant wallet, and devnet RPC URL. Then run `npm run dev`.
+
+The pool PDA uses seed `pool`.
+
+The credit PDA uses seeds `credit` and the customer wallet.
+
+The merchant PDA uses seeds `merchant` and the merchant wallet.
+
+The purchase PDA uses seeds `purchase`, the customer wallet, and the 16 byte purchase ID.
+
+The vault is the associated token account of the pool PDA for the settlement mint.
 
 ## Mock scope
 
@@ -84,28 +98,46 @@ The API uses these error codes for common review cases.
 
 `REFERENCE_REQUIRED` means real confirmation needs a reference.
 
-`TX_BUILDER_NOT_READY` means real transaction builders need the program IDL.
-
 `IDL_NOT_READY` means a real chain read needs the program IDL.
 
 On machines that cannot download Node headers, set `npm_config_nodedir` to the local Node install before running npm install or npm ci.
 
-## Not done yet
+## Contract checks
 
-The instruction builders are placeholders until the real IDL is published.
+The discriminators and account order were taken from the PR 3 Rust source.
 
-The blockhash is fake in mock mode.
+Check them against the IDL once it is published.
 
-The real chain reader depends on the published IDL.
+Run the IDL check script with `npx tsx`, passing the path to `bnpl_program.json`.
 
-## Waiting on the program IDL
+## Devnet setup
 
-Real transaction builders are waiting on the program IDL.
+Set `RPC_URL` to a devnet URL.
 
-Real credit and vault reads are waiting on the program IDL.
+Set `PROGRAM_ID`, `POOL_ADDRESS`, and `SETTLEMENT_MINT` from the deployed program setup.
 
-Purchase record decoding is waiting on the program IDL.
+Set `ADMIN_KEYPAIR` to a local keypair file path. Never commit that file.
 
-The merchant settlement account check is waiting on the program IDL.
+Set `MERCHANT_KEYPAIR` to a local merchant keypair file path for merchant registration.
 
-Amount and merchant matching during confirmation are waiting on the program IDL.
+Set `CUSTOMER_KEYPAIR` to a local customer keypair file path for customer commands.
+
+Run `npx tsx scripts/admin.ts init-pool 259200 0`.
+
+Run `npx tsx scripts/admin.ts register-merchant` before merchant activation.
+
+Run `npx tsx scripts/admin.ts activate-merchant MERCHANT_WALLET`.
+
+Run `npx tsx scripts/admin.ts set-limit CUSTOMER_WALLET 1000000`.
+
+Run `npx tsx scripts/admin.ts deposit 1000000`.
+
+Run `npx tsx scripts/admin.ts status`.
+
+Run `npx tsx scripts/admin.ts create-credit` to create the customer credit account.
+
+Run `npx tsx scripts/admin.ts buy 50000` to authorize a purchase for the configured merchant.
+
+Run `npx tsx scripts/admin.ts repay PURCHASE_ID_HEX 50000` to repay a purchase.
+
+The admin script refuses mainnet URLs and never prints the secret key.
