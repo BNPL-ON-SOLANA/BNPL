@@ -83,6 +83,16 @@ jobs:
         if: matrix.name == 'program'
         working-directory: program
         run: cargo test -p bnpl_program --test brute
+      
+      # Installation of Anchor CLI
+      - name: Install Anchor (program lane)
+        if: matrix.name == 'program'
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/solana-foundation/anchor/master/avm/install | sh
+          avm nightly --disable
+          avm install 1.2.1
+          avm use 1.2.1
+          anchor --version
 
       # TODO(you): litesvm.test.ts reads target/idl/bnpl_program.json, which only
       # `anchor build` produces. Install the Anchor CLI here, pinned to the version
@@ -94,7 +104,9 @@ jobs:
       - name: Generate IDL (program lane)
         if: matrix.name == 'program'
         working-directory: program
-        run: anchor build
+        run: |
+          mkdir -p target/idl
+          anchor idl build -o target/idl/bnpl_program.json
 
       # ------------------------------------------------------------------ all lanes
       - name: Test lane
