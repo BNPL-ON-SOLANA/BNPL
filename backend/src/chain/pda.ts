@@ -4,6 +4,7 @@ import { PROGRAM_ID, type CustomerCreditAccount, type MerchantAccount, type Pool
 
 export const TOKEN_PROGRAM_ID = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 export const ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+export const BPF_LOADER_UPGRADEABLE_ID = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 
 function programKey(programId = new PublicKey(PROGRAM_ID)) { return programId; }
 function seed(value: string) { return Buffer.from(value, "utf8"); }
@@ -18,6 +19,9 @@ export function findPurchasePda(customer: PublicKey, purchaseId: Uint8Array, pro
 export function findVaultAta(settlementMint: PublicKey, programId?: PublicKey) {
   const pool = findPoolPda(programId);
   return PublicKey.findProgramAddressSync([pool.toBuffer(), TOKEN_PROGRAM_ID.toBuffer(), settlementMint.toBuffer()], ASSOCIATED_TOKEN_PROGRAM_ID)[0];
+}
+export function findProgramDataAddress(programId?: PublicKey) {
+  return PublicKey.findProgramAddressSync([programKey(programId).toBuffer()], BPF_LOADER_UPGRADEABLE_ID)[0];
 }
 export function findAssociatedTokenAddress(owner: PublicKey, mint: PublicKey) {
   return PublicKey.findProgramAddressSync([owner.toBuffer(), TOKEN_PROGRAM_ID.toBuffer(), mint.toBuffer()], ASSOCIATED_TOKEN_PROGRAM_ID)[0];
@@ -49,8 +53,23 @@ export function decodePoolConfig(data: Buffer): PoolConfig {
 }
 
 export function decodeCustomerCreditAccount(data: Buffer): CustomerCreditAccount {
-  const reader = checked(data, "CustomerCreditAccount");
-  return { owner: reader.pubkey(), credit_limit: reader.u64(), used_credit: reader.u64(), overdue_count: reader.u32(), bump: reader.u8() };
+  if (data.length >= 61) {
+    try {
+      const reader = checked(data, "CustomerCreditAccount");
+      const account = { owner: reader.pubkey(), credit_limit: reader.u64(), used_credit: reader.u64(), overdue_count: reader.u32(), bump: reader.u8() };
+      console.info("CustomerCreditAccount decoded with the new layout");
+      return account;
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.startsWith("Account data is truncated")) throw error;
+    }
+  }
+  if (data.length >= 57) {
+    const reader = checked(data, "CustomerCreditAccount");
+    const account = { owner: reader.pubkey(), credit_limit: reader.u64(), used_credit: reader.u64(), overdue_count: 0, bump: reader.u8() };
+    console.info("CustomerCreditAccount decoded with the old layout");
+    return account;
+  }
+  throw new Error("CustomerCreditAccount data is too short");
 }
 
 export function decodeMerchantAccount(data: Buffer): MerchantAccount {
