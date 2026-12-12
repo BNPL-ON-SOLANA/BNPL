@@ -13,7 +13,7 @@ bnpl_program = "4qB9RLbe3d6saGr3d551xPUmQCVPq5G2Gi9a7txrcjeM"
 bnpl_program = "4qB9RLbe3d6saGr3d551xPUmQCVPq5G2Gi9a7txrcjeM"
 
 [provider]
-cluster = "devnet"
+cluster = "localnet"
 wallet = "~/.config/solana/id.json"
 
 [workspace]
