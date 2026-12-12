@@ -16,3 +16,5 @@ Anchor.toml.local
 .anchor/
 *.tsbuildinfo
 .DS_Store
+
+/app/next-env.d.ts

@@ -1,4 +1,3 @@
-
 /**
  * BNPL on Solana Pay
  * Frontend backend API client
