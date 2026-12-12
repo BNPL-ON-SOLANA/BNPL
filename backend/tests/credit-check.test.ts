@@ -20,4 +20,9 @@ describe("advisory credit check", () => {
     const result = await advisoryCreditCheck(new MockChainReader({ owner: wallet.toBase58(), credit_limit: 1_000n, used_credit: 0n, overdue_count: 1, bump: 0 }), wallet, wallet, 1n);
     expect(result).toEqual({ allowed: false, reason: "CUSTOMER_OVERDUE" });
   });
+
+  it("allows customers when overdue_count is zero", async () => {
+    const result = await advisoryCreditCheck(new MockChainReader({ owner: wallet.toBase58(), credit_limit: 1_000n, used_credit: 0n, overdue_count: 0, bump: 0 }), wallet, wallet, 1n);
+    expect(result).toEqual({ allowed: true, reason: null });
+  });
 });
