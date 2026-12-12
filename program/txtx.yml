@@ -1,0 +1,5 @@
+run:
+  deploy:
+    cluster: devnet
+    # Use a deliberate upgrade key or multisig for any real deployment.
+    upgrade_authority: "${UPGRADE_AUTHORITY}"
