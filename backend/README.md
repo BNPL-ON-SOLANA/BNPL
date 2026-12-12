@@ -120,6 +120,8 @@ Set `ADMIN_KEYPAIR` to a local keypair file path. Never commit that file.
 
 Set `MERCHANT_KEYPAIR` to a local merchant keypair file path for merchant registration.
 
+Set `CUSTOMER_KEYPAIR` to a local customer keypair file path for customer commands.
+
 Run `npx tsx scripts/admin.ts init-pool 259200 0`.
 
 Run `npx tsx scripts/admin.ts register-merchant` before merchant activation.
@@ -131,5 +133,11 @@ Run `npx tsx scripts/admin.ts set-limit CUSTOMER_WALLET 1000000`.
 Run `npx tsx scripts/admin.ts deposit 1000000`.
 
 Run `npx tsx scripts/admin.ts status`.
+
+Run `npx tsx scripts/admin.ts create-credit` to create the customer credit account.
+
+Run `npx tsx scripts/admin.ts buy 50000` to authorize a purchase for the configured merchant.
+
+Run `npx tsx scripts/admin.ts repay PURCHASE_ID_HEX 50000` to repay a purchase.
 
 The admin script refuses mainnet URLs and never prints the secret key.

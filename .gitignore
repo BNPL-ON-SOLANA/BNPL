@@ -1,3 +1,4 @@
+
 node_modules/
 .next/
 out/
@@ -16,5 +17,7 @@ Anchor.toml.local
 .anchor/
 *.tsbuildinfo
 .DS_Store
+BNPL on Solana Pay Team Roles and Build Plan.pdf
 
+.surfpool/
 /app/next-env.d.ts
