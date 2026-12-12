@@ -27,6 +27,15 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Install pinned Anchor CLI
+        if: matrix.path == 'program'
+        shell: bash
+        run: |
+          curl --fail --location --output /usr/local/bin/anchor \
+            https://github.com/coral-xyz/anchor/releases/download/v1.2.2/anchor-1.2.2-x86_64-unknown-linux-gnu
+          chmod +x /usr/local/bin/anchor
+          anchor --version
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
