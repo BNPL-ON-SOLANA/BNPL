@@ -77,6 +77,8 @@ describe("unsigned instruction builders", () => {
     const active = buildSetMerchantActive({ admin: wallet, merchant, active: true, recentBlockhash: blockhash }).transaction.instructions[0];
     expect(active.keys.map((key) => key.pubkey.toBase58())).toEqual([wallet.toBase58(), findPoolPda().toBase58(), merchant.toBase58(), findMerchantPda(merchant).toBase58()]);
     expect(active.data).toEqual(Buffer.concat([instructionDiscriminator("set_merchant_active"), Buffer.from([1])]));
+    const inactive = buildSetMerchantActive({ admin: wallet, merchant, active: false, recentBlockhash: blockhash }).transaction.instructions[0];
+    expect(inactive.data).toEqual(Buffer.concat([instructionDiscriminator("set_merchant_active"), Buffer.from([0])]));
     const limit = buildSetCreditLimit({ admin: wallet, customer: merchant, newLimit: 99n, recentBlockhash: blockhash }).transaction.instructions[0];
     expect(limit.keys.map((key) => key.pubkey.toBase58())).toEqual([wallet.toBase58(), findPoolPda().toBase58(), merchant.toBase58(), findCreditPda(merchant).toBase58()]);
     expect(limit.data).toEqual(Buffer.concat([instructionDiscriminator("set_credit_limit"), Buffer.from("6300000000000000", "hex")]));
