@@ -24,6 +24,6 @@ Each lane has a README with its exact local commands. The skeleton uses local or
 
 ## Team workflow
 
-After the skeleton is merged, create a branch from the latest `main`. Use `feat/<your-name>-<short-topic>` for a feature and `fix/<your-name>-<short-topic>` for a bug fix. Keep pull requests small and focused. Work only in your own lane unless the group agrees to a shared change. Open a pull request against `main` with the pull request template. James reviews and merges pull requests.
+After the skeleton is merged, create a branch from the latest `main`. Use a feature prefix and short topic for features and a fix prefix and short topic for bug fixes. Keep pull requests small and focused. Work only in your own lane unless the group agrees to a shared change. Open a pull request against `main` with the pull request template. James reviews and merges pull requests.
 
-The shared files are `docs/api-contract.md` and the program IDL. James owns the API contract and Laolu owns the program IDL. Tell the group before changing either file.
+The shared docs contract and the program IDL are shared files. James owns the API contract and Laolu owns the program IDL. Tell the group before changing either file.
