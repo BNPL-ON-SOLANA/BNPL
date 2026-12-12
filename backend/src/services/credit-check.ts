@@ -12,6 +12,7 @@ export async function advisoryCreditCheck(reader: ChainReader, customer: PublicK
   if (account.overdue_count > 0) return { allowed: false, reason: "CUSTOMER_OVERDUE" };
   const nextUsed = account.used_credit + amount;
   if (nextUsed < account.used_credit || nextUsed > account.credit_limit) return { allowed: false, reason: "OVER_LIMIT" };
+  // Purchases may draw the vault below the reserve. The reserve limits withdrawals, not purchases.
   if (await reader.getVaultBalance() < amount) return { allowed: false, reason: "VAULT_LOW" };
   return { allowed: true, reason: null };
 }

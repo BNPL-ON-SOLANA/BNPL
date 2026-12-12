@@ -24,6 +24,7 @@ export class MockChainReader implements ChainReader {
       bump: 0,
     },
     private readonly vaultBalance = 1_000_000n,
+    private readonly minimumLiquidityReserve = 0n,
   ) {}
 
   async getCreditAccount(customer: PublicKey) {
@@ -31,7 +32,7 @@ export class MockChainReader implements ChainReader {
     return { ...this.credit, used_credit: this.usedCreditByCustomer.get(customer.toBase58()) ?? this.credit.used_credit };
   }
   async getVaultBalance() { return this.vaultBalance; }
-  async getPoolConfig() { return { admin: "11111111111111111111111111111111", settlement_mint: "11111111111111111111111111111111", vault_token_account: "11111111111111111111111111111111", repayment_period_seconds: 30n * 24n * 60n * 60n, minimum_liquidity_reserve: 0n, bump: 0 }; }
+  async getPoolConfig() { return { admin: "11111111111111111111111111111111", settlement_mint: "11111111111111111111111111111111", vault_token_account: "11111111111111111111111111111111", repayment_period_seconds: 30n * 24n * 60n * 60n, minimum_liquidity_reserve: this.minimumLiquidityReserve, bump: 0 }; }
   async getMerchantAccount(_merchant: PublicKey): Promise<MerchantAccount | null> { return { owner: "11111111111111111111111111111111", active: true, bump: 0 }; }
   async confirmPurchase(_signature: string, order: PendingOrder): Promise<PurchaseState> {
     const customer = order.customer;
