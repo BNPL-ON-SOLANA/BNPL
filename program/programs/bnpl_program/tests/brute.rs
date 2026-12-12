@@ -64,6 +64,7 @@ const UNAUTHORIZED_MERCHANT_UPDATE: u32 = 6022;
 const CUSTOMER_HAS_OVERDUE_PURCHASE: u32 = 6023;
 const PURCHASE_NOT_OUTSTANDING: u32 = 6024;
 const PURCHASE_NOT_OVERDUE: u32 = 6025;
+const UNAUTHORIZED_POOL_INITIALIZATION: u32 = 6026;
 
 // Anchor framework error codes.
 const CONSTRAINT_SEEDS: u32 = 2006;
@@ -106,6 +107,11 @@ fn clock_id() -> Pubkey {
 fn program_id() -> Pubkey {
     bnpl_program::ID
 }
+/// The program's ProgramData PDA under the upgradeable loader.
+fn program_data_pda() -> Pubkey {
+    Pubkey::find_program_address(&[program_id().as_ref()], &bnpl_program::BPF_LOADER_UPGRADEABLE_ID).0
+}
+
 fn pool_pda() -> Pubkey {
     Pubkey::find_program_address(&[b"pool"], &program_id()).0
 }
@@ -175,6 +181,8 @@ impl Env {
             .expect("failed to load the BNPL .so (see so_path)");
         let admin = Keypair::new();
         svm.airdrop(&admin.pubkey(), 100_000_000_000).unwrap();
+        // The test admin plays the program's upgrade authority.
+        put_program_data(&mut svm, program_data_pda(), admin.pubkey());
         let mint = Pubkey::new_unique();
         put_mint(&mut svm, mint, admin.pubkey());
         let pool = pool_pda();
@@ -242,6 +250,7 @@ impl Env {
                 system_program: system_program::ID,
                 token_program: spl_token::ID,
                 associated_token_program: anchor_spl::associated_token::ID,
+                program_data: program_data_pda(),
             }
             .to_account_metas(None),
             data: instruction::InitializePool {
@@ -528,6 +537,26 @@ struct PurchaseState {
     status: u8,
 }
 
+/// Writes a loader-v3 ProgramData account (metadata only: tag 3, slot, Some(authority)).
+fn put_program_data(svm: &mut LiteSVM, key: Pubkey, authority: Pubkey) {
+    let mut data = Vec::with_capacity(45);
+    data.extend_from_slice(&3u32.to_le_bytes()); // UpgradeableLoaderState::ProgramData
+    data.extend_from_slice(&0u64.to_le_bytes()); // slot
+    data.push(1); // Option::Some
+    data.extend_from_slice(authority.as_ref());
+    svm.set_account(
+        key,
+        Account {
+            lamports: svm.minimum_balance_for_rent_exemption(data.len()),
+            data,
+            owner: bnpl_program::BPF_LOADER_UPGRADEABLE_ID,
+            executable: false,
+            rent_epoch: 0,
+        },
+    )
+    .unwrap();
+}
+
 fn put_mint(svm: &mut LiteSVM, key: Pubkey, auth: Pubkey) {
     let mut data = vec![0u8; Mint::LEN];
     Mint::pack(
@@ -664,7 +693,8 @@ fn tc02_req19_second_initialization_is_rejected() {
     let other = Keypair::new();
     e.fund_sol(&other.pubkey());
     let ix = e.init_pool_ix(&other.pubkey(), e.mint, 1, 0);
-    fails_with(e.send(ix, &[&other]), POOL_ALREADY_INITIALIZED);
+    // a non-authority is stopped by the authority check before the handler runs
+    fails_with(e.send(ix, &[&other]), UNAUTHORIZED_POOL_INITIALIZATION);
     fails_with(e.init_pool_as_admin(PERIOD, 5), POOL_ALREADY_INITIALIZED);
     let p = e.pool_state();
     assert_eq!((p.admin, p.period, p.reserve), (e.admin.pubkey(), PERIOD, 5), "pool untouched");
@@ -697,6 +727,35 @@ fn init_rejects_a_settlement_mint_that_is_not_a_mint() {
     let ix = e.init_pool_ix(&e.admin.pubkey(), not_a_mint, PERIOD, 0);
     let admin = e.admin.insecure_clone();
     fails(e.send(ix, &[&admin]));
+    assert!(e.svm.get_account(&e.pool).is_none());
+}
+
+#[test]
+fn init_rejects_a_random_caller_and_creates_nothing() {
+    let mut e = Env::bare();
+    let rando = Keypair::new();
+    e.fund_sol(&rando.pubkey());
+    let ix = e.init_pool_ix(&rando.pubkey(), e.mint, PERIOD, 0);
+    fails_with(e.send(ix, &[&rando]), UNAUTHORIZED_POOL_INITIALIZATION);
+    assert!(e.svm.get_account(&e.pool).is_none(), "a rejected init must not create the pool");
+    // the real authority can still initialize afterwards
+    ok(e.init_pool_as_admin(PERIOD, 0));
+    assert_eq!(e.pool_state().admin, e.admin.pubkey());
+}
+
+#[test]
+fn init_rejects_a_fake_program_data_account() {
+    // A stranger fabricates a ProgramData-shaped account naming themselves as authority.
+    // The PDA seeds constraint must refuse it.
+    let mut e = Env::bare();
+    let rando = Keypair::new();
+    e.fund_sol(&rando.pubkey());
+    let fake = Pubkey::new_unique();
+    put_program_data(&mut e.svm, fake, rando.pubkey());
+    let mut ix = e.init_pool_ix(&rando.pubkey(), e.mint, PERIOD, 0);
+    let last = ix.accounts.len() - 1;
+    ix.accounts[last].pubkey = fake;
+    fails_with(e.send(ix, &[&rando]), CONSTRAINT_SEEDS);
     assert!(e.svm.get_account(&e.pool).is_none());
 }
 
@@ -839,6 +898,54 @@ fn activating_an_unregistered_merchant_fails() {
     let mut e = Env::new();
     let m = e.actor(0);
     fails_with(e.set_active(&m, true), ACCOUNT_NOT_INITIALIZED);
+}
+
+#[test]
+fn deactivating_a_merchant_blocks_new_sales_but_not_repayment_of_old_ones() {
+    let mut s = scene(10_000, 5_000);
+    ok(s.e.authorize(&s.cust, &s.merch, pid(1), 1_000));
+    ok(s.e.set_active(&s.merch, false));
+    fails_with(s.e.authorize(&s.cust, &s.merch, pid(2), 100), MERCHANT_NOT_REGISTERED);
+    ok(s.e.repay(&s.cust, pid(1), 1_000)); // existing debt is unaffected
+    ok(s.e.set_active(&s.merch, true));
+    ok(s.e.authorize(&s.cust, &s.merch, pid(2), 100));
+}
+
+#[test]
+fn set_merchant_active_is_idempotent_and_needs_the_matching_merchant_pda() {
+    let mut e = Env::new();
+    let a = e.actor(0);
+    let b = e.actor(0);
+    ok(e.register_merchant(&a));
+    ok(e.register_merchant(&b));
+    ok(e.set_active(&a, true));
+    ok(e.set_active(&a, true));
+    assert_eq!(e.merchant(&a), Some((a.key, true)));
+    // wallet a with merchant b's account: the seeds check refuses it and b is untouched
+    let mut ix = e.set_active_ix(&e.admin.pubkey(), &a.key, true);
+    ix.accounts[3].pubkey = merchant_pda(&b.key);
+    let admin = e.admin.insecure_clone();
+    fails_with(e.send(ix, &[&admin]), CONSTRAINT_SEEDS);
+    assert_eq!(e.merchant(&b), Some((b.key, false)));
+}
+
+#[test]
+fn mark_overdue_cannot_mix_one_customers_credit_with_anothers_purchase() {
+    let mut s = scene(10_000, 5_000);
+    let other = s.e.actor(1_000_000);
+    ok(s.e.create_credit(&other));
+    ok(s.e.set_limit(&other, 5_000));
+    ok(s.e.authorize(&s.cust, &s.merch, pid(1), 1_000));
+    s.e.set_clock(T0 + PERIOD + 1);
+    let keeper = Keypair::new();
+    s.e.fund_sol(&keeper.pubkey());
+    // other's credit counter paired with cust's purchase record
+    let mut ix = s.e.mark_overdue_ix(&keeper.pubkey(), &other.key, pid(1));
+    ix.accounts[3].pubkey = purchase_pda(&s.cust.key, &pid(1));
+    fails_with(s.e.send(ix, &[&keeper]), CONSTRAINT_SEEDS);
+    assert_eq!(s.e.purchase(&s.cust, pid(1)).unwrap().status, ST_OUTSTANDING);
+    assert_eq!(s.e.credit(&other).overdue, 0);
+    assert_eq!(s.e.credit(&s.cust).overdue, 0);
 }
 
 #[test]

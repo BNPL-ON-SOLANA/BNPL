@@ -1,4 +1,4 @@
-use crate::{errors::BnplError, state::*, POOL_SEED};
+use crate::{errors::BnplError, state::*, BPF_LOADER_UPGRADEABLE_ID, POOL_SEED};
 use anchor_lang::prelude::*;
 use anchor_spl::{
     associated_token::AssociatedToken,
@@ -28,6 +28,18 @@ pub struct InitializePool<'info> {
     pub system_program: Program<'info, System>,
     pub token_program: Program<'info, Token>,
     pub associated_token_program: Program<'info, AssociatedToken>,
+    /// This program's ProgramData account under the upgradeable loader. The seeds tie it to
+    /// this program, so only the real upgrade authority can initialize the pool (nobody can
+    /// front-run initialization and become admin). Kept LAST so existing account order
+    /// is unchanged.
+    #[account(
+        seeds = [crate::ID.as_ref()],
+        bump,
+        seeds::program = BPF_LOADER_UPGRADEABLE_ID,
+        constraint = program_data.upgrade_authority_address == Some(admin.key())
+            @ BnplError::UnauthorizedPoolInitialization
+    )]
+    pub program_data: Account<'info, ProgramData>,
 }
 
 pub fn initialize_pool(

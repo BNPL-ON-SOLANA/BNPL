@@ -54,4 +54,6 @@ pub enum BnplError {
     PurchaseNotOutstanding,
     #[msg("Purchase is not past its due date")]
     PurchaseNotOverdue,
+    #[msg("Only the program upgrade authority can initialize the pool")]
+    UnauthorizedPoolInitialization,
 }

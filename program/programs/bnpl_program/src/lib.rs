@@ -12,6 +12,9 @@ pub const POOL_SEED: &[u8] = b"pool";
 pub const CREDIT_SEED: &[u8] = b"credit";
 pub const MERCHANT_SEED: &[u8] = b"merchant";
 pub const PURCHASE_SEED: &[u8] = b"purchase";
+/// Upgradeable BPF loader. Used to pin the ProgramData PDA in `initialize_pool`.
+pub const BPF_LOADER_UPGRADEABLE_ID: Pubkey =
+    pubkey!("BPFLoaderUpgradeab1e11111111111111111111111");
 
 #[program]
 pub mod bnpl_program {
