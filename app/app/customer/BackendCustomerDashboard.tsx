@@ -244,7 +244,7 @@ function CustomerAccountView({
           <p>{error}</p>
           <p>
             Check that the backend server is running
-            on port 3001, then refresh your account.
+            on port 3000, then refresh your account.
           </p>
         </div>
       )}
