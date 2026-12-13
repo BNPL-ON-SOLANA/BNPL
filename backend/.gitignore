@@ -3,3 +3,4 @@ node_modules/
 dist/
 coverage/
 *.sqlite
+app/next-env.d.ts
