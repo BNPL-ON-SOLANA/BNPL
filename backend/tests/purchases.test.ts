@@ -93,13 +93,13 @@ describe("purchase tracking", () => {
     expect(readerSpy).not.toHaveBeenCalled();
   });
 
-  it("returns 404 without a reference when there are no live orders", async () => {
+  it("requires a reference when no order is identified", async () => {
     const reader = new MockChainReader();
     const readerSpy = vi.spyOn(reader, "findPendingOrderReference");
     const app = createApp({ chainReader: reader });
     const response = await request(app).post("/purchases/confirm").send({ signature: "g".repeat(64) });
-    expect(response.status).toBe(404);
-    expect(response.body.error.code).toBe("ORDER_NOT_FOUND");
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("REFERENCE_REQUIRED");
     expect(readerSpy).not.toHaveBeenCalled();
   });
 });
