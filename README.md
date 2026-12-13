@@ -8,15 +8,12 @@ The backend helps prepare a checkout and show account information. It is advisor
 
 The values below were read from the devnet pool account using the repository decoder and the public devnet RPC.
 
-<table>
-<thead><tr><th>Item</th><th>Address</th></tr></thead>
-<tbody>
-<tr><td>Program</td><td><code>4qB9RLbe3d6saGr3d551xPUmQCVPq5G2Gi9a7txrcjeM</code></td></tr>
-<tr><td>Pool config</td><td><code>HSHnrGnV6EUHfJo4SiWzc76B2nxzAs9LXxCpM8eEC9re</code></td></tr>
-<tr><td>Settlement mint</td><td><code>BkATC8byDEz23MTDb4XDeGo5bcyoCqi3n1x7kTDjD6Xg</code></td></tr>
-<tr><td>Pool vault</td><td><code>Gk9Sy1pW1JNbB9aA8T25eiLMwmc4uFsKs59NWUSXYcwc</code></td></tr>
-</tbody>
-</table>
+| Item | Address |
+| --- | --- |
+| Program | `4qB9RLbe3d6saGr3d551xPUmQCVPq5G2Gi9a7txrcjeM` |
+| Pool config | `HSHnrGnV6EUHfJo4SiWzc76B2nxzAs9LXxCpM8eEC9re` |
+| Settlement mint | `BkATC8byDEz23MTDb4XDeGo5bcyoCqi3n1x7kTDjD6Xg` |
+| Pool vault | `Gk9Sy1pW1JNbB9aA8T25eiLMwmc4uFsKs59NWUSXYcwc` |
 
 The pool config, mint and vault are live account values and can change if the program is redeployed or a new pool is created. Do not send funds without checking the current devnet state.
 
@@ -24,7 +21,59 @@ The pool config, mint and vault are live account values and can change if the pr
 
 The customer uses a wallet in the frontend. The backend returns merchant details and an unsigned transaction for the Solana Pay checkout. The customer reviews and signs it. The program checks the customer's available credit and the merchant status, then transfers settlement tokens from the vault to the merchant. Repayment moves tokens from the customer back to the vault.
 
-The flowchart, purchase and repayment sequence, and purchase state diagram are in the [Mermaid diagrams](docs/diagrams.md).
+### Architecture
+
+```mermaid
+flowchart LR
+  Customer[Customer] --> Wallet[Customer wallet]
+  Wallet --> Frontend[Frontend]
+  Frontend --> Backend[Backend<br/>Advisory credit check<br/>Builds unsigned transaction]
+  Backend -->|Solana Pay request response| Wallet
+  Wallet -->|Signed purchase transaction| Program[BNPL program]
+  Program --> PoolConfig[Pool config]
+  Program --> CustomerCredit[Customer credit]
+  Program --> PurchaseRecord[Purchase record]
+  Program --> Vault[Settlement vault]
+  Vault -->|Settlement tokens| Merchant[Merchant]
+  Wallet -->|Signed repayment transaction| Program
+  CustomerCredit --> Program
+  PurchaseRecord --> Program
+  PoolConfig --> Program
+```
+
+### Purchase and repayment
+
+```mermaid
+sequenceDiagram
+  actor Customer
+  participant Wallet
+  participant Frontend
+  participant Backend
+  participant Program
+  participant Vault
+  Customer->>Frontend: Choose merchant and amount
+  Frontend->>Backend: Request Solana Pay transaction
+  Backend-->>Frontend: Return unsigned transaction
+  Frontend->>Wallet: Request customer signature
+  Wallet->>Program: Submit purchase transaction
+  Program->>Vault: Transfer settlement tokens to merchant
+  Customer->>Frontend: Choose an amount to repay
+  Frontend->>Wallet: Request repayment signature
+  Wallet->>Program: Submit repayment transaction
+  Program->>Vault: Transfer repayment tokens into vault
+```
+
+### Purchase states
+
+```mermaid
+stateDiagram-v2
+  [*] --> Outstanding
+  Outstanding --> Repaid: Full repayment
+  Outstanding --> Overdue: Marked after due time
+  Overdue --> Repaid: Full repayment
+```
+
+See the [project specification](docs/specification.md) and [API contract](docs/api-contract.md) for additional details.
 
 ## Program addresses
 

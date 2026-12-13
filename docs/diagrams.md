@@ -4,13 +4,20 @@
 
 ```mermaid
 flowchart LR
-  Customer --> Wallet
-  Wallet --> Frontend
-  Frontend --> Backend
-  Backend --> SolanaPayRequest
-  SolanaPayRequest --> Wallet
-  Wallet --> Program
-  Program --> Vault
+  Customer[Customer] --> Wallet[Customer wallet]
+  Wallet --> Frontend[Frontend]
+  Frontend --> Backend[Backend<br/>Advisory credit check<br/>Builds unsigned transaction]
+  Backend -->|Solana Pay request response| Wallet
+  Wallet -->|Signed purchase transaction| Program[BNPL program]
+  Program --> PoolConfig[Pool config]
+  Program --> CustomerCredit[Customer credit]
+  Program --> PurchaseRecord[Purchase record]
+  Program --> Vault[Settlement vault]
+  Vault -->|Settlement tokens| Merchant[Merchant]
+  Wallet -->|Signed repayment transaction| Program
+  CustomerCredit --> Program
+  PurchaseRecord --> Program
+  PoolConfig --> Program
 ```
 
 ## Purchase and repayment
