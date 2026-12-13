@@ -38,7 +38,7 @@ export class MockChainReader implements ChainReader {
     this.usedCreditByCustomer.set(customer, (this.usedCreditByCustomer.get(customer) ?? this.credit?.used_credit ?? 0n) + BigInt(order.amount));
     return { purchaseId: order.purchaseId, signature: _signature, customer: order.customer, merchant: order.merchant, originalAmount: order.amount, outstandingDebt: order.amount, amountRepaid: "0", dueAt: String(order.createdAt + 30 * 24 * 60 * 60), status: "Outstanding" };
   }
-  async findPendingOrderReference(_signature: string, orders: PendingOrder[]) { return orders[0]?.reference ?? null; }
+  async findPendingOrderReference(_signature: string, _orders: PendingOrder[]) { return null; }
 }
 
 export class RealChainReader implements ChainReader {

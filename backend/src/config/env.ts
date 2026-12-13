@@ -8,12 +8,14 @@ const envSchema = z.object({
   CHAIN_MODE: z.enum(["mock", "real"]),
   PORT: z.coerce.number().int().positive().default(3000),
   DB_PATH: z.string().min(1).default("purchases.sqlite"),
-  PENDING_ORDER_TTL_SECONDS: z.coerce.number().int().positive().default(900),
+  ORDER_TTL_SECONDS: z.coerce.number().int().positive().optional(),
+  PENDING_ORDER_TTL_SECONDS: z.coerce.number().int().positive().optional(),
   PENDING_ORDER_GRACE_SECONDS: z.coerce.number().int().nonnegative().default(3600),
   MERCHANT_WALLET: z.string().min(1).optional(),
+  FRONTEND_ORIGIN: z.string().url().optional(),
 });
 
-export type AppEnv = z.infer<typeof envSchema>;
+export type AppEnv = Omit<z.infer<typeof envSchema>, "ORDER_TTL_SECONDS"> & { ORDER_TTL_SECONDS: number };
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
   const result = envSchema.safeParse(source);
@@ -21,5 +23,8 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     throw new Error(`Invalid environment: ${result.error.issues.map((issue) => issue.path.join(".")).join(", ")}`);
   }
   if (result.data.CHAIN_MODE === "real" && !result.data.MERCHANT_WALLET) throw new Error("Invalid environment: MERCHANT_WALLET");
-  return result.data;
+  return {
+    ...result.data,
+    ORDER_TTL_SECONDS: result.data.ORDER_TTL_SECONDS ?? result.data.PENDING_ORDER_TTL_SECONDS ?? 900,
+  };
 }

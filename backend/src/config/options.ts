@@ -15,4 +15,6 @@ export interface BackendOptions {
   programId?: PublicKey;
   connection?: Connection;
   merchantWallet?: PublicKey;
+  frontendOrigin?: string;
+  isDevelopment?: boolean;
 }

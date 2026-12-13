@@ -50,9 +50,9 @@ The required names are `RPC_URL`, `PROGRAM_ID`, `POOL_ADDRESS`, `SETTLEMENT_MINT
 
 `MERCHANT_WALLET` is also required when `CHAIN_MODE=real`.
 
-The optional names are `PORT`, `DB_PATH`, `PENDING_ORDER_TTL_SECONDS`, and `PENDING_ORDER_GRACE_SECONDS`.
+The optional names are `PORT`, `DB_PATH`, `ORDER_TTL_SECONDS`, and `PENDING_ORDER_GRACE_SECONDS`.
 
-The pending order TTL defaults to 900 seconds.
+The order TTL defaults to 900 seconds. `PENDING_ORDER_TTL_SECONDS` remains supported as an older name.
 
 The pending order grace period defaults to 3600 seconds.
 
@@ -149,3 +149,5 @@ Run `npx tsx scripts/admin.ts buy 50000` to authorize a purchase for the configu
 Run `npx tsx scripts/admin.ts repay PURCHASE_ID_HEX 50000` to repay a purchase.
 
 The admin script refuses mainnet URLs and never prints the secret key.
+
+From the backend folder, run the deployed account check with `npx tsx` and provide the customer wallet as its first argument after setting `RPC_URL` and `PROGRAM_ID`. It reports the upgrade authority, deployment slot, pool config, and customer credit account layout without sending transactions.
