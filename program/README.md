@@ -86,6 +86,6 @@ These sizes include the eight byte Anchor account discriminator. The customer ac
 
 ## Test commands
 
-Run <code>npm run ci:test</code> for the program TypeScript check and LiteSVM tests. Run <code>npm test</code> to build the Anchor program before the same checks. Run <code>cargo test brute</code> for the Rust brute suite.
+Run <code>npm run ci:test</code> for the program TypeScript check and LiteSVM tests. Run <code>npm test</code> to build the Anchor program before the same checks. Run <code>cargo test &#45;&#45;test brute</code> for all tests in the Rust brute target. The text filter form <code>cargo test brute</code> matches no test names in this repository.
 
 The Anchor CLI version is set in <code>Anchor.toml</code>. Use the matching toolchain installed by the project workflow.

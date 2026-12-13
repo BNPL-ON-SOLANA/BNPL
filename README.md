@@ -74,7 +74,7 @@ Run these commands from the repository root.
 <table>
 <thead><tr><th>Suite</th><th>Command</th></tr></thead>
 <tbody>
-<tr><td>Rust brute suite</td><td><code>cd program &amp;&amp; cargo test brute</code></td></tr>
+<tr><td>Rust brute suite</td><td><code>cd program &amp;&amp; cargo test &#45;&#45;test brute</code></td></tr>
 <tr><td>Program type check and LiteSVM tests</td><td><code>cd program &amp;&amp; npm run ci:test</code></td></tr>
 <tr><td>Backend tests</td><td><code>cd backend &amp;&amp; npm test</code></td></tr>
 <tr><td>Backend TypeScript check</td><td><code>cd backend &amp;&amp; npm run build</code></td></tr>
@@ -83,13 +83,17 @@ Run these commands from the repository root.
 </tbody>
 </table>
 
+The Rust test target is named `brute`. The text filter form `cargo test brute` matches no test names in this repository, so use the target command in the table.
+
 The real devnet suite is opt in and is separate from the backend test command. Set `RPC_URL`, `PROGRAM_ID`, `SETTLEMENT_MINT`, `MERCHANT_WALLET`, `ADMIN_KEYPAIR`, `MERCHANT_KEYPAIR` and `CUSTOMER_KEYPAIR`, then run <code>cd backend &amp;&amp; npm run test:devnet</code>. It refuses any cluster other than devnet and sends real transactions. Use funded test wallets only. No live transactions were sent for this documentation change.
 
 ## Test results
 
 <img src="docs/screenshots/devnet&#45;tests.png" alt="Devnet test suite status">
 
-The image states that the devnet suite was not run because its required environment values were not configured. The final local suite counts are recorded after verification.
+The image states that the devnet suite was not run because its required environment values were not configured. The local verification results are:
+
+<p>Rust brute suite: 70 passed and 1 ignored. Program LiteSVM suite: 6 passed. Backend suite: 75 passed. App suite: 75 passed. Backend TypeScript check: passed. App TypeScript check: passed. Devnet suite: not run because all seven required environment values were absent.</p>
 
 ## Team
 
