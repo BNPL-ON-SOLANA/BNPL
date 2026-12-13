@@ -26,22 +26,20 @@ export function createPurchaseRouter(options: BackendOptions = {}) {
   router.post("/purchases/confirm", async (request, response, next) => {
     try {
       const parsed = confirmSchema.safeParse(request.body);
-      if (!parsed.success) throw new ApiError(400, "INVALID_REQUEST", "signature and optional reference are required");
-      if (chainMode === "real" && !parsed.data.reference) throw new ApiError(400, "REFERENCE_REQUIRED", "reference is required in real mode");
+      if (!parsed.success) throw new ApiError(400, "INVALID_REQUEST", "signature and reference are required");
+      if (!parsed.data.reference) throw new ApiError(400, "REFERENCE_REQUIRED", "reference is required to identify the pending order");
       const now = clock();
-      const reference = parsed.data.reference ? wallet(parsed.data.reference, "reference") : null;
-      if (reference) {
-        const liveOrder = store.getPendingOrder(reference, now);
-        if (!liveOrder) {
-          if (store.isPendingOrderExpired(reference, now)) throw new ApiError(410, "ORDER_EXPIRED", "Pending order has expired");
-          throw new ApiError(404, "ORDER_NOT_FOUND", "No pending order exists for this reference");
-        }
+      const reference = wallet(parsed.data.reference, "reference");
+      const liveOrder = store.getPendingOrder(reference, now);
+      if (!liveOrder) {
+        if (store.isPendingOrderExpired(reference, now)) throw new ApiError(410, "ORDER_EXPIRED", "Pending order has expired");
+        throw new ApiError(404, "ORDER_NOT_FOUND", "No pending order exists for this reference");
       }
-      const candidates = reference ? [store.getPendingOrder(reference, now)].filter((order): order is NonNullable<typeof order> => order !== null) : store.listPendingOrders(now);
-      if (candidates.length === 0) throw new ApiError(404, "ORDER_NOT_FOUND", "No live pending orders exist");
-      const resolvedReference = await reader.findPendingOrderReference(parsed.data.signature, candidates);
-      const order = resolvedReference ? store.getPendingOrder(resolvedReference, now) : null;
-      if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "No pending order exists for this reference");
+      const resolvedReference = chainMode === "mock"
+        ? reference
+        : await reader.findPendingOrderReference(parsed.data.signature, [liveOrder]);
+      if (resolvedReference !== reference) throw new ApiError(404, "ORDER_NOT_FOUND", "No pending order exists for this reference");
+      const order = liveOrder;
       if (store.hasPurchase(order.purchaseId)) throw new ApiError(409, "DUPLICATE_PURCHASE_ID", "Purchase ID was already confirmed");
       if (store.hasSignature(parsed.data.signature)) throw new ApiError(409, "DUPLICATE_SIGNATURE", "This transaction signature was already used");
       const purchase = await reader.confirmPurchase(parsed.data.signature, order);
