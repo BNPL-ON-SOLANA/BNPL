@@ -149,3 +149,5 @@ Run `npx tsx scripts/admin.ts buy 50000` to authorize a purchase for the configu
 Run `npx tsx scripts/admin.ts repay PURCHASE_ID_HEX 50000` to repay a purchase.
 
 The admin script refuses mainnet URLs and never prints the secret key.
+
+Run the deployed account check script from the backend folder with the customer wallet and RPC_URL set. It reports the upgrade authority, deployment slot, pool config, and customer credit account layout without sending transactions.
