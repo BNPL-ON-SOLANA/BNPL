@@ -54,7 +54,7 @@ describe("BNPL program LiteSVM contract (spec: Capstone Deliverable 2)", () => {
     const spec = ["initialize_pool", "create_customer_credit", "set_credit_limit", "register_merchant", "deposit_liquidity", "withdraw_liquidity", "authorize_purchase", "repay_purchase"];
     const additions = ["set_merchant_active", "mark_overdue"]; // merchant approval, due-date enforcement
     for (const name of [...spec, ...additions]) assert.ok(names.has(name), `missing ${name}`);
-    assert.equal(names.size, spec.length + additions.length, "unexpected extra or missing instructions (refund/cancel are out of scope)");
+    assert.equal(names.size, 10, "unexpected extra or missing instructions (refund/cancel are out of scope)");
   });
 
   it("keeps the spec's handler arguments", () => {
@@ -97,6 +97,7 @@ describe("BNPL program LiteSVM contract (spec: Capstone Deliverable 2)", () => {
       "UnauthorizedMerchantUpdate", "CustomerHasOverduePurchase", "PurchaseNotOutstanding", "PurchaseNotOverdue","UnauthorizedPoolInitialization",
     ];
     expected.forEach((name, i) => assert.equal(errors.get(name), 6000 + i, `error ${name}`));
-    assert.equal(errors.size, expected.length, "unexpected extra errors");
+    assert.equal(errors.get("UnauthorizedPoolInitialization"), 6026);
+    assert.equal(errors.size, 27, "unexpected extra errors");
   });
 });
