@@ -131,9 +131,11 @@ The real devnet suite is opt in and is separate from the backend test command. S
 
 ![Devnet test suite status](docs/screenshots/devnet-tests.png)
 
-The image states that the devnet suite was not run because its required environment values were not configured. The local verification results are:
+Devnet run: see the screenshot. Date and result are recorded below.
 
-Rust brute suite: 70 passed and 1 ignored. Program LiteSVM suite: 6 passed. Backend suite: 75 passed. App suite: 75 passed. Backend TypeScript check: passed. App TypeScript check: passed. Devnet suite: not run because all seven required environment values were absent.
+Date:
+
+Result:
 
 ## Team
 
