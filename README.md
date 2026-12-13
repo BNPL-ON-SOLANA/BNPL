@@ -158,7 +158,7 @@ James maintains the backend and shared API contract. George maintains the app. L
 
 ## Not done yet
 
-1. Run the real devnet suite with funded test wallets and the required environment values.
+1. Host the backend on a public HTTPS URL so wallets can sign checkout requests.
 2. Complete any team review and approval before a production deployment.
 3. Choose and protect the upgrade authority with a deliberate key or a multisig before any real deployment.
 
