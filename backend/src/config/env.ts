@@ -11,6 +11,7 @@ const envSchema = z.object({
   PENDING_ORDER_TTL_SECONDS: z.coerce.number().int().positive().default(900),
   PENDING_ORDER_GRACE_SECONDS: z.coerce.number().int().nonnegative().default(3600),
   MERCHANT_WALLET: z.string().min(1).optional(),
+  FRONTEND_ORIGIN: z.string().url().optional(),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;
