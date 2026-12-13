@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { PublicKey } from "@solana/web3.js";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { accountDiscriminator, decodeCustomerCreditAccount, decodeMerchantAccount, decodePoolConfig, decodePurchaseRecord, findAssociatedTokenAddress, findCreditPda, findMerchantPda, findPoolPda, findPurchasePda, findVaultAta, instructionDiscriminator } from "../src/chain/pda.js";
 
 const customer = new PublicKey("11111111111111111111111111111111");
@@ -10,6 +10,11 @@ const purchaseId = Uint8Array.from({ length: 16 }, (_, index) => index);
 const disc = (name: string) => Buffer.from(accountDiscriminator(name));
 const pubkey = (key: PublicKey) => key.toBuffer();
 const u64 = (value: bigint) => { const buffer = Buffer.alloc(8); buffer.writeBigUInt64LE(value); return buffer; };
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 describe("PR 3 PDAs and decoders", () => {
   it("derives stable PDAs and the pool vault ATA", () => {
@@ -47,6 +52,17 @@ describe("PR 3 PDAs and decoders", () => {
     expect(credit.used_credit).toBe(20n);
     expect(credit.overdue_count).toBe(0);
     expect(credit.bump).toBe(3);
+  });
+
+  it("logs the selected customer credit layout only when DEBUG_DECODE is set", () => {
+    const newData = Buffer.concat([disc("CustomerCreditAccount"), pubkey(customer), u64(100n), u64(20n), Buffer.from([2, 0, 0, 0, 3])]);
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    vi.stubEnv("DEBUG_DECODE", "");
+    decodeCustomerCreditAccount(newData);
+    expect(info).not.toHaveBeenCalled();
+    vi.stubEnv("DEBUG_DECODE", "1");
+    decodeCustomerCreditAccount(newData);
+    expect(info).toHaveBeenCalledWith("CustomerCreditAccount decoded with the new layout");
   });
 
   it.each([[0, "Outstanding"], [1, "Repaid"], [2, "Overdue"]] as const)("decodes PurchaseStatus %s", (tag, status) => {

@@ -57,7 +57,7 @@ export function decodeCustomerCreditAccount(data: Buffer): CustomerCreditAccount
     try {
       const reader = checked(data, "CustomerCreditAccount");
       const account = { owner: reader.pubkey(), credit_limit: reader.u64(), used_credit: reader.u64(), overdue_count: reader.u32(), bump: reader.u8() };
-      console.info("CustomerCreditAccount decoded with the new layout");
+      if (process.env.DEBUG_DECODE) console.info("CustomerCreditAccount decoded with the new layout");
       return account;
     } catch (error) {
       if (!(error instanceof Error) || !error.message.startsWith("Account data is truncated")) throw error;
@@ -66,7 +66,7 @@ export function decodeCustomerCreditAccount(data: Buffer): CustomerCreditAccount
   if (data.length >= 57) {
     const reader = checked(data, "CustomerCreditAccount");
     const account = { owner: reader.pubkey(), credit_limit: reader.u64(), used_credit: reader.u64(), overdue_count: 0, bump: reader.u8() };
-    console.info("CustomerCreditAccount decoded with the old layout");
+    if (process.env.DEBUG_DECODE) console.info("CustomerCreditAccount decoded with the old layout");
     return account;
   }
   throw new Error("CustomerCreditAccount data is too short");

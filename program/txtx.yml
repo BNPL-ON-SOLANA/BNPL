@@ -13,5 +13,5 @@ environments:
       network_id: devnet
       rpc_api_url: https://api.devnet.solana.com
       payer_keypair_json: ~/.config/solana/id.json
-      authority_keypair_json: ~/.config/solana/id.json
-
+      # Set authority_keypair_json to a deliberate upgrade key before deployment.
+      # Use a multisig for any real deployment.

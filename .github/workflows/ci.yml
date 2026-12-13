@@ -84,15 +84,12 @@ jobs:
         working-directory: program
         run: cargo test -p bnpl_program --test brute
 
-      # litesvm.test.ts reads target/idl/bnpl_program.json, which needs the Anchor CLI.
-      # Version matches Anchor.toml and the =1.2.1 pin in Cargo.toml.
       - name: Install Anchor (program lane)
         if: matrix.name == 'program'
         run: |
-          curl -sSfL https://raw.githubusercontent.com/solana-foundation/anchor/master/avm/install | sh
-          avm nightly --disable
-          avm install 1.2.1
-          avm use 1.2.1
+          curl --fail --location --output /usr/local/bin/anchor \
+            https://github.com/coral-xyz/anchor/releases/download/v1.2.2/anchor-1.2.2-x86_64-unknown-linux-gnu
+          chmod +x /usr/local/bin/anchor
           anchor --version
 
       - name: Generate IDL (program lane)

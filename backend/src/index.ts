@@ -12,13 +12,14 @@ if (env.CHAIN_MODE === "real") assertPoolAddress(poolAddress, programId);
 const connection = new Connection(env.RPC_URL);
 const reader = env.CHAIN_MODE === "real" ? new RealChainReader(connection, programId, poolAddress) : new MockChainReader();
 createApp({
-  store: new SqlitePurchaseStore(env.DB_PATH, env.PENDING_ORDER_TTL_SECONDS, env.PENDING_ORDER_GRACE_SECONDS),
+  store: new SqlitePurchaseStore(env.DB_PATH, env.ORDER_TTL_SECONDS, env.PENDING_ORDER_GRACE_SECONDS),
   chainReader: reader,
   settlementMint: new PublicKey(env.SETTLEMENT_MINT),
   chainMode: env.CHAIN_MODE,
   programId,
   connection,
   merchantWallet: env.MERCHANT_WALLET ? new PublicKey(env.MERCHANT_WALLET) : undefined,
+  frontendOrigin: env.FRONTEND_ORIGIN,
 }).listen(env.PORT, () => {
   console.log(`Backend listening on port ${env.PORT}`);
 });

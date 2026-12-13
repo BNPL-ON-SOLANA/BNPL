@@ -5,6 +5,7 @@ import { createApp } from "../src/server.js";
 import { SqlitePurchaseStore } from "../src/services/purchase-store.js";
 import { MockChainReader } from "../src/chain/reader.js";
 import { vi } from "vitest";
+import { loadEnv } from "../src/config/env.js";
 
 const wallet = new PublicKey("11111111111111111111111111111111").toBase58();
 const reference = "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ";
@@ -35,11 +36,27 @@ describe("purchase tracking", () => {
     expect(duplicate.body.error.code).toBe("DUPLICATE_SIGNATURE");
   });
 
-  it("can resolve the latest mock order without a reference", async () => {
+  it("requires a reference for mock confirmation", async () => {
     const app = createApp();
     await request(app).post("/pay/demo-merchant").query({ amount: 50, reference }).send({ account: wallet });
     const confirmed = await request(app).post("/purchases/confirm").send({ signature: "d".repeat(64) });
+    expect(confirmed.status).toBe(400);
+    expect(confirmed.body.error.code).toBe("REFERENCE_REQUIRED");
+  });
+
+  it("confirms the mock order identified by its reference", async () => {
+    const store = new SqlitePurchaseStore(":memory:");
+    const reader = new MockChainReader();
+    const confirmSpy = vi.spyOn(reader, "confirmPurchase");
+    const app = createApp({ store, chainReader: reader });
+    const anotherReference = "8opHzTAnfzRpPEx21XtnrVTX28YQuCpAjcn1PczScKh";
+    const first = await request(app).post("/pay/demo-merchant").query({ amount: 50, reference }).send({ account: wallet });
+    const second = await request(app).post("/pay/demo-merchant").query({ amount: 60, reference: anotherReference }).send({ account: wallet });
+    const confirmed = await request(app).post("/purchases/confirm").send({ signature: "d".repeat(64), reference });
     expect(confirmed.status).toBe(201);
+    expect(confirmed.body.purchaseId).toBe(first.body.order.purchaseId);
+    expect(confirmed.body.purchaseId).not.toBe(second.body.order.purchaseId);
+    expect(confirmSpy).toHaveBeenCalledWith("d".repeat(64), expect.objectContaining({ reference }));
   });
 
   it("requires a reference in real mode", async () => {
@@ -51,10 +68,11 @@ describe("purchase tracking", () => {
 
   it("rejects an expired reference and cleans expired rows", async () => {
     let now = 100;
-    const store = new SqlitePurchaseStore(":memory:", 10);
+    const env = loadEnv({ RPC_URL: "https://api.devnet.solana.com", PROGRAM_ID: "program", POOL_ADDRESS: "pool", SETTLEMENT_MINT: "mint", CHAIN_MODE: "mock", ORDER_TTL_SECONDS: "10" });
+    const store = new SqlitePurchaseStore(":memory:", env.ORDER_TTL_SECONDS);
     const reader = new MockChainReader();
     const readerSpy = vi.spyOn(reader, "findPendingOrderReference");
-    const app = createApp({ store, chainReader: reader, clock: () => now, pendingOrderTtlSeconds: 10 });
+    const app = createApp({ store, chainReader: reader, clock: () => now, pendingOrderTtlSeconds: env.ORDER_TTL_SECONDS });
     await request(app).post("/pay/demo-merchant").query({ amount: 50, reference }).send({ account: wallet });
     now = 111;
     const expired = await request(app).post("/purchases/confirm").send({ signature: "e".repeat(64), reference });
@@ -77,13 +95,13 @@ describe("purchase tracking", () => {
     expect(readerSpy).not.toHaveBeenCalled();
   });
 
-  it("returns 404 without a reference when there are no live orders", async () => {
+  it("requires a reference when no order is identified", async () => {
     const reader = new MockChainReader();
     const readerSpy = vi.spyOn(reader, "findPendingOrderReference");
     const app = createApp({ chainReader: reader });
     const response = await request(app).post("/purchases/confirm").send({ signature: "g".repeat(64) });
-    expect(response.status).toBe(404);
-    expect(response.body.error.code).toBe("ORDER_NOT_FOUND");
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("REFERENCE_REQUIRED");
     expect(readerSpy).not.toHaveBeenCalled();
   });
 });

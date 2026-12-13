@@ -23,9 +23,29 @@ export function createApp(options: BackendOptions = {}) {
   const programId = options.programId ?? new PublicKey(PROGRAM_ID);
   const resolvedOptions = { ...options, store: purchaseStore, chainReader, settlementMint, chainMode, clock, pendingOrderTtlSeconds, pendingOrderGraceSeconds, programId };
   const app = express();
-  app.use(cors());
+  const allowedFrontendOrigin = options.frontendOrigin ?? process.env.FRONTEND_ORIGIN;
+  const isDevelopment = options.isDevelopment ?? process.env.NODE_ENV !== "production";
+  app.use(cors({
+    origin(origin, callback) {
+      if (!origin) return callback(null, false);
+      if (origin === allowedFrontendOrigin) return callback(null, true);
+      if (isDevelopment) {
+        try {
+          const parsed = new URL(origin);
+          if (parsed.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname)) {
+            return callback(null, true);
+          }
+        } catch {
+          return callback(null, false);
+        }
+      }
+      return callback(null, false);
+    },
+  }));
   app.use(express.json());
   app.use(healthRouter);
+  // Wallets call these endpoints directly and they only return a label or an unsigned transaction.
+  app.use("/pay", cors());
   app.use(createPayRouter(resolvedOptions));
   app.use(createPurchaseRouter(resolvedOptions));
   app.use(createSetupRouter(resolvedOptions));
