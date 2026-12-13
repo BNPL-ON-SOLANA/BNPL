@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
-import { buildAuthorizePurchase, buildCreateCustomerCredit, buildDepositLiquidity, buildInitializePool, buildRegisterMerchant, buildRepayPurchase, buildSetCreditLimit, buildSetMerchantActive, buildWithdrawLiquidity } from "../src/chain/builders.js";
+import { buildAuthorizePurchase, buildCreateCustomerCredit, buildDepositLiquidity, buildInitializePool, buildMarkOverdue, buildRegisterMerchant, buildRepayPurchase, buildSetCreditLimit, buildSetMerchantActive, buildWithdrawLiquidity } from "../src/chain/builders.js";
 import { PROGRAM_ID } from "../src/chain/contract.js";
 import { findPoolPda } from "../src/chain/pda.js";
 import { RealChainReader } from "../src/chain/reader.js";
@@ -35,7 +35,7 @@ async function send(transaction: ReturnType<typeof buildInitializePool>["transac
 
 async function main() {
   await assertAllowedNetwork();
-  const adminCommands = ["init-pool", "deposit", "withdraw", "activate-merchant", "set-limit"];
+  const adminCommands = ["init-pool", "deposit", "withdraw", "activate-merchant", "deactivate-merchant", "set-limit", "mark-overdue"];
   const admin = adminCommands.includes(command ?? "") ? readKeypair("ADMIN_KEYPAIR") : undefined;
   if (command === "init-pool") {
     await send(buildInitializePool({ admin: admin!.publicKey, settlementMint, repaymentPeriodSeconds: amount(0), minimumLiquidityReserve: amount(1), recentBlockhash: admin!.publicKey.toBase58(), programId }).transaction, admin!);
@@ -54,6 +54,16 @@ async function main() {
     const merchant = wallet(0, process.env.MERCHANT_WALLET);
     await send(buildSetMerchantActive({ admin: admin!.publicKey, merchant, active: true, recentBlockhash: admin!.publicKey.toBase58(), programId }).transaction, admin!);
     print(await reader.getMerchantAccount(merchant));
+  } else if (command === "deactivate-merchant") {
+    const merchant = wallet(0, process.env.MERCHANT_WALLET);
+    await send(buildSetMerchantActive({ admin: admin!.publicKey, merchant, active: false, recentBlockhash: admin!.publicKey.toBase58(), programId }).transaction, admin!);
+    print(await reader.getMerchantAccount(merchant));
+  } else if (command === "mark-overdue") {
+    const customer = wallet(0);
+    const purchaseId = Buffer.from(args[1] ?? "", "hex");
+    const latest = await connection.getLatestBlockhash("confirmed");
+    await send(buildMarkOverdue({ caller: admin!.publicKey, customer, purchaseId, recentBlockhash: latest.blockhash, programId }).transaction, admin!);
+    print({ purchase: await reader.getPurchaseRecord(customer, purchaseId), credit: await reader.getCreditAccount(customer) });
   } else if (command === "set-limit") {
     const customer = wallet(0);
     await send(buildSetCreditLimit({ admin: admin!.publicKey, customer, newLimit: amount(1), recentBlockhash: admin!.publicKey.toBase58(), programId }).transaction, admin!);
@@ -83,7 +93,7 @@ async function main() {
     const withdrawable = vaultBalance > pool.minimum_liquidity_reserve ? vaultBalance - pool.minimum_liquidity_reserve : 0n;
     print({ pool, vaultBalance, reserve: pool.minimum_liquidity_reserve, withdrawable });
   } else {
-    throw new Error("Usage: admin.ts init-pool period reserve | deposit amount | register-merchant | activate-merchant wallet | set-limit customer limit | withdraw amount | status");
+    throw new Error("Usage: admin.ts init-pool period reserve | deposit amount | register-merchant | activate-merchant wallet | deactivate-merchant wallet | set-limit customer limit | mark-overdue customer wallet purchase_id_hex | withdraw amount | status");
   }
 }
 

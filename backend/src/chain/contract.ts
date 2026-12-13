@@ -21,7 +21,7 @@ export const instructions = {
 } as const;
 
 export const instructionAccounts = {
-  initialize_pool: ["admin", "pool_config", "settlement_mint", "vault_token_account", "system_program", "token_program", "associated_token_program"],
+  initialize_pool: ["admin", "pool_config", "settlement_mint", "vault_token_account", "system_program", "token_program", "associated_token_program", "program_data"],
   create_customer_credit: ["customer", "customer_credit", "system_program"],
   set_credit_limit: ["admin", "pool_config", "customer", "customer_credit"],
   register_merchant: ["merchant", "merchant_account", "system_program"],
