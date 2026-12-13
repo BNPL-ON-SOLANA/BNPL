@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import { useWallet } from "@solana/wallet-adapter-react";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair } from "@solana/web3.js";
 
 import { SolanaPayQRCode } from "../../src/components/SolanaPayQRCode";
 import { ConnectWalletButton } from "../../src/components/ConnectWalletButton";
@@ -13,15 +13,12 @@ import {
   getApiBaseUrl,
   getBackendHealth,
   getBackendMerchant,
-  createBackendPayment,
   getApiErrorMessage,
   formatRawAmount,
-  formatBackendDate,
 } from "../../src/lib/api/client";
 
 import type {
   BackendMerchantResponse,
-  BackendPaymentResponse,
 } from "../../src/types/backend";
 
 import styles from "./merchant.module.css";
@@ -60,15 +57,15 @@ export default function BackendMerchantDashboard() {
 
         <p>
           Connect to the BNPL backend and prepare
-          development payment requests.
+          Solana Pay transaction requests.
         </p>
       </section>
 
       <div className={styles.notice}>
-        Development environment only. Amounts are raw
-        integer units, not USDC. Returned mock
-        transactions must not be signed or submitted
-        to Solana.
+        Development prototype. Amounts are raw integer
+        units, not USDC. Only use wallet payment links
+        with a team-approved real-mode devnet backend.
+        Never sign or submit mock transactions.
       </div>
 
       {!mounted ? (
@@ -106,20 +103,11 @@ function MerchantWorkspace({
 
   const [loading, setLoading] = useState(true);
 
-  const [processing, setProcessing] =
-    useState(false);
-
   const [orderId, setOrderId] = useState("");
   const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");
-  const [customerAddress, setCustomerAddress] =
-    useState("");
-
   const [preparedOrder, setPreparedOrder] =
     useState<PreparedOrder | null>(null);
-
-  const [payment, setPayment] =
-    useState<BackendPaymentResponse | null>(null);
 
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -182,7 +170,7 @@ function MerchantWorkspace({
   ) {
     event.preventDefault();
 
-    if (!merchant || processing || preparedOrder) {
+    if (!merchant || preparedOrder) {
       return;
     }
 
@@ -243,94 +231,10 @@ function MerchantWorkspace({
       reference,
     });
 
-    setPayment(null);
 
     setMessage(
-      "Local order prepared. No backend payment request has been submitted yet."
+      "Order prepared. The customer wallet must request and approve the transaction. Payment is not confirmed."
     );
-  }
-
-  async function handleRequestPayment(
-    event: FormEvent<HTMLFormElement>
-  ) {
-    event.preventDefault();
-
-    if (
-      !preparedOrder ||
-      !merchant ||
-      processing ||
-      payment
-    ) {
-      return;
-    }
-
-    setError("");
-    setMessage("");
-
-    let customer: string;
-
-    try {
-      customer = new PublicKey(
-        customerAddress.trim()
-      ).toBase58();
-    } catch {
-      setError(
-        "Enter a valid customer public wallet address."
-      );
-      return;
-    }
-
-    if (customer === walletAddress) {
-      setError(
-        "Use a separate customer test wallet address."
-      );
-      return;
-    }
-
-    if (customer === preparedOrder.reference) {
-      setError(
-        "Customer address cannot equal the payment reference."
-      );
-      return;
-    }
-
-    setProcessing(true);
-
-    try {
-      const result = await createBackendPayment({
-        merchantId: MERCHANT_ID,
-        account: customer,
-        amount: preparedOrder.amount,
-        reference: preparedOrder.reference,
-      });
-
-      if (
-        !result.order ||
-        typeof result.transaction !== "string" ||
-        !result.transaction ||
-        typeof result.order.purchaseId !== "string" ||
-        !result.order.purchaseId ||
-        result.order.reference !==
-          preparedOrder.reference ||
-        result.order.customer !== customer ||
-        result.order.amount !== preparedOrder.amount ||
-        result.order.merchant !== MERCHANT_ID
-      ) {
-        throw new Error(
-          "Backend response does not match the prepared order."
-        );
-      }
-
-      setPayment(result);
-
-      setMessage(
-        "Backend payment request received. The purchase is not confirmed. No transaction has been signed or submitted."
-      );
-    } catch (error) {
-      setError(getApiErrorMessage(error));
-    } finally {
-      setProcessing(false);
-    }
   }
 
   async function copyReference() {
@@ -351,20 +255,15 @@ function MerchantWorkspace({
   }
 
   function resetOrder() {
-    if (processing) {
-      return;
-    }
-
     setPreparedOrder(null);
-    setPayment(null);
     setOrderId("");
     setDescription("");
     setAmount("");
-    setCustomerAddress("");
+
     setError("");
 
     setMessage(
-      "Local form cleared. Any existing backend pending order has not been cancelled."
+      "Local form cleared. Previously shared payment links and backend orders have not been cancelled."
     );
   }
 
@@ -377,7 +276,7 @@ function MerchantWorkspace({
           <button
             type="button"
             className={styles.secondaryButton}
-            disabled={loading || processing}
+            disabled={loading}
             onClick={() =>
               setRefreshVersion((value) => value + 1)
             }
@@ -513,7 +412,7 @@ function MerchantWorkspace({
               <button
                 type="submit"
                 className={styles.primaryButton}
-                disabled={!!preparedOrder || processing}
+                disabled={!!preparedOrder}
               >
                 Prepare payment request
               </button>
@@ -527,9 +426,7 @@ function MerchantWorkspace({
 
                 <div className={styles.requestBox}>
                   <span className={styles.pending}>
-                    {payment
-                      ? "Backend request received"
-                      : "Locally prepared"}
+                    Awaiting customer payment
                   </span>
 
                   <h3>{preparedOrder.orderId}</h3>
@@ -569,118 +466,22 @@ function MerchantWorkspace({
                 </div>
               </section>
 
-              <section className={styles.panel}>
-                <h2>Development payment request test</h2>
-
-                <p>
-                  Test the customer-side transaction
-                  request using a separate public test
-                  wallet address.
-                </p>
-
-                <form
-                  className={styles.form}
-                  onSubmit={handleRequestPayment}
-                >
-                  <label htmlFor="backend-customer">
-                    Customer public wallet address
-                  </label>
-
-                  <input
-                    id="backend-customer"
-                    value={customerAddress}
-                    onChange={(event) =>
-                      setCustomerAddress(
-                        event.target.value
-                      )
-                    }
-                    placeholder="Customer public address"
-                    required
-                    disabled={processing || !!payment}
-                  />
-
-                  <small>
-                    Never enter a private key or
-                    recovery phrase.
-                  </small>
-
-                  <button
-                    type="submit"
-                    className={styles.primaryButton}
-                    disabled={processing || !!payment}
-                  >
-                    {processing
-                      ? "Requesting..."
-                      : payment
-                      ? "Request received"
-                      : "Request mock transaction"}
-                  </button>
-                </form>
-              </section>
             </>
-          )}
-
-          {payment && (
-            <section className={styles.panel}>
-              <h2>Backend response</h2>
-
-              <span className={styles.pending}>
-                Not confirmed
-              </span>
-
-              <p>Backend purchase ID</p>
-
-              <code className={styles.reference}>
-                {payment.order.purchaseId}
-              </code>
-
-              <p>Customer</p>
-
-              <code className={styles.reference}>
-                {payment.order.customer}
-              </code>
-
-              <p>
-                Amount:{" "}
-                {formatRawAmount(
-                  String(payment.order.amount)
-                )}
-              </p>
-
-              <p>
-                Created:{" "}
-                {formatBackendDate(
-                  payment.order.createdAt
-                )}
-              </p>
-
-              <p>
-                Transaction payload received: Yes
-              </p>
-
-              <div className={styles.notice}>
-                Mock transaction received for testing
-                only. No wallet signature, blockchain
-                submission or purchase confirmation
-                has been performed.
-              </div>
-            </section>
           )}
 
           {preparedOrder && (
             <section className={styles.panel}>
-              <h2>Development controls</h2>
+              <h2>Order controls</h2>
 
               <p>
                 Clear the local form to prepare another
-                order. This does not cancel an existing
-                backend pending order.
+                order. This does not revoke a previously
+                shared payment link or cancel a backend order.
               </p>
 
               <button
                 type="button"
                 className={styles.secondaryButton}
-                disabled={processing}
                 onClick={resetOrder}
               >
                 Clear local order

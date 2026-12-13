@@ -10,7 +10,10 @@ import type {
 
 import {
   createCheckoutPaymentLink,
+  createSolanaPayTransactionRequestLink,
 } from "../lib/solana-pay/payment-request";
+
+import { getApiBaseUrl } from "../lib/api/client";
 
 import styles from "./SolanaPayQRCode.module.css";
 
@@ -30,6 +33,7 @@ export function SolanaPayQRCode({
   } = request;
 
   const [paymentUrl, setPaymentUrl] = useState("");
+  const [previewUrl, setPreviewUrl] = useState("");
   const [qrImage, setQrImage] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -44,18 +48,33 @@ export function SolanaPayQRCode({
       setMessage("");
       setQrImage("");
       setPaymentUrl("");
+      setPreviewUrl("");
 
       try {
-        const paymentLink = createCheckoutPaymentLink(
-          {
-            merchantId,
-            orderId,
-            description,
-            amount,
-            reference,
-          },
+        const checkoutRequest = {
+          merchantId,
+          orderId,
+          description,
+          amount,
+          reference,
+        };
+
+        const previewLink = createCheckoutPaymentLink(
+          checkoutRequest,
           window.location.origin
         );
+
+        if (!active) {
+          return;
+        }
+
+        setPreviewUrl(previewLink.url);
+
+        const paymentLink =
+          createSolanaPayTransactionRequestLink(
+            checkoutRequest,
+            getApiBaseUrl()
+          );
 
         const image = await QRCode.toDataURL(
           paymentLink.url,
@@ -84,7 +103,7 @@ export function SolanaPayQRCode({
         setError(
           err instanceof Error
             ? err.message
-            : "Unable to generate checkout QR code."
+            : "Unable to generate Solana Pay QR code."
         );
       } finally {
         if (active) {
@@ -107,9 +126,14 @@ export function SolanaPayQRCode({
   ]);
 
   async function copyPaymentLink() {
+    if (!paymentUrl) {
+      return;
+    }
+
     try {
       await navigator.clipboard.writeText(paymentUrl);
-      setMessage("Checkout link copied.");
+
+      setMessage("Solana Pay link copied.");
     } catch {
       setMessage(
         "Unable to copy automatically. Select the URL manually."
@@ -120,23 +144,33 @@ export function SolanaPayQRCode({
   return (
     <section
       className={styles.container}
-      aria-label="Development checkout QR code"
+      aria-label="Solana Pay transaction request QR code"
     >
       <div className={styles.heading}>
-        <h3>Checkout QR code</h3>
+        <h3>Solana Pay QR code</h3>
 
         <span className={styles.badge}>
-          DEVELOPMENT PREVIEW
+          TRANSACTION REQUEST
         </span>
       </div>
 
       <p className={styles.description}>
-        Open this checkout link to review the purchase
-        details. No real payment will be initiated.
+        Scan this QR code using a compatible Solana Pay
+        wallet to request and review the BNPL transaction.
+        The customer must approve the transaction in
+        their wallet.
       </p>
 
+      <div className={styles.details}>
+        <strong>Order: {orderId}</strong>
+
+        <span>
+          Amount: {amount.toLocaleString("en-US")} raw units
+        </span>
+      </div>
+
       {loading && (
-        <p role="status">Generating QR code...</p>
+        <p role="status">Generating Solana Pay QR code...</p>
       )}
 
       {error && (
@@ -152,21 +186,13 @@ export function SolanaPayQRCode({
               src={qrImage}
               width={320}
               height={320}
-              alt={`Development checkout QR code for order ${orderId}`}
+              alt={`Solana Pay transaction request QR code for order ${orderId}`}
               className={styles.qrImage}
             />
           </div>
 
-          <div className={styles.details}>
-            <strong>Order: {orderId}</strong>
-
-            <span>
-              Amount: {amount.toLocaleString("en-US")} raw units
-            </span>
-          </div>
-
           <label className={styles.label}>
-            Checkout URL
+            Solana Pay URL
 
             <input
               className={styles.urlInput}
@@ -181,11 +207,9 @@ export function SolanaPayQRCode({
           <div className={styles.actions}>
             <a
               href={paymentUrl}
-              target="_blank"
-              rel="noopener noreferrer"
               className={styles.primaryButton}
             >
-              Open checkout
+              Open in wallet
             </a>
 
             <button
@@ -193,12 +217,12 @@ export function SolanaPayQRCode({
               onClick={copyPaymentLink}
               className={styles.secondaryButton}
             >
-              Copy link
+              Copy payment link
             </button>
 
             <a
               href={qrImage}
-              download={`bnpl-checkout-${reference.slice(0, 12)}.png`}
+              download={`bnpl-solana-pay-${reference.slice(0, 12)}.png`}
               className={styles.secondaryButton}
             >
               Download QR
@@ -212,10 +236,31 @@ export function SolanaPayQRCode({
           )}
 
           <p className={styles.notice}>
-            Local development only. A localhost link
-            cannot be opened directly from a separate
-            mobile device. This QR code does not request
-            a wallet signature or transfer funds.
+            Generating or scanning this QR code does not
+            confirm a payment. Transaction execution
+            and confirmation depend on the wallet,
+            backend configuration and Solana network.
+          </p>
+        </>
+      )}
+
+      {previewUrl && (
+        <>
+          <div className={styles.actions}>
+            <a
+              href={previewUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={styles.secondaryButton}
+            >
+              Open browser preview
+            </a>
+          </div>
+
+          <p className={styles.notice}>
+            The browser preview is for reviewing checkout
+            details only. It does not initiate a wallet
+            transaction.
           </p>
         </>
       )}
