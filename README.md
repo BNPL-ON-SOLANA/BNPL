@@ -131,15 +131,26 @@ The real devnet suite is opt in and is separate from the backend test command. S
 
 ## Test results
 
+### Program test suite (local LiteSVM)
+
+![Program test output one](docs/screenshots/program-test1.png)
+
+![Program test output two](docs/screenshots/program-test2.png)
+
+Run on 13 Dec 2026 by Laolu: 70 passed, 0 failed, 1 ignored (the long fuzz soak test). Command: `cd program && cargo test -p bnpl_program --test brute`
+
+### Devnet integration suite
+
 ![Devnet test suite status](docs/screenshots/devnet-tests.png)
-![Devnet test suite status](docs/screenshots/program-test1.png)
-![Devnet test suite status](docs/screenshots/program-test2.png)
 
-Devnet run: see the screenshot. Date and result are recorded below.
+Command: `cd backend && npm run test:devnet`
 
-Date: 13/12/2026
+11 of 12 cases passed. Case 12 (pool initialization by a non upgrade authority) failed because the deployed devnet build did not match main. The call was still rejected.
 
-Result:test result: ok. 70 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 20.66s
+### Other suites
+
+* Backend tests: `cd backend && npm test`
+* App tests: `cd app && npm test`
 
 ## Team
 
