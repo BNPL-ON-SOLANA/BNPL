@@ -145,7 +145,7 @@ Run on 13 Dec 2026 by Laolu: 70 passed, 0 failed, 1 ignored (the long fuzz soak 
 
 Command: `cd backend && npm run test:devnet`
 
-11 of 12 cases passed. Case 12 (pool initialization by a non upgrade authority) failed because the deployed devnet build did not match main. The call was still rejected.
+12 of 12 cases passed after the devnet program was upgraded to match main.
 
 ### Other suites
 
