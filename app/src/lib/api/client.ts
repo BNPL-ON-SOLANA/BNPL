@@ -16,10 +16,33 @@ import type {
   BackendConfirmationResponse,
 } from "../../types/backend";
 
-const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_API_BASE_URL ||
-  "http://localhost:3000"
-).replace(/\/+$/, "");
+function resolveApiBaseUrl(): string {
+  const configuredUrl =
+    process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
+
+  if (!configuredUrl) {
+    return "";
+  }
+
+  try {
+    const url = new URL(configuredUrl);
+
+    if (
+      (url.protocol !== "http:" &&
+        url.protocol !== "https:") ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      return "";
+    }
+
+    return url.toString().replace(/\/+$/, "");
+  } catch {
+    return "";
+  }
+}
 
 const REQUEST_TIMEOUT_MS = 10000;
 
@@ -98,6 +121,16 @@ async function request<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
+  const apiBaseUrl = getApiBaseUrl();
+
+  if (!apiBaseUrl) {
+    throw new ApiClientError(
+      "Configure a valid NEXT_PUBLIC_API_BASE_URL.",
+      "API_CONFIGURATION_ERROR",
+      0,
+    );
+  }
+
   const controller = new AbortController();
 
   const timeout = setTimeout(
@@ -118,7 +151,7 @@ async function request<T>(
     }
 
     const response = await fetch(
-      `${API_BASE_URL}${path}`,
+      `${apiBaseUrl}${path}`,
       {
         ...options,
         headers,
@@ -174,7 +207,7 @@ async function request<T>(
  */
 
 export function getApiBaseUrl(): string {
-  return API_BASE_URL;
+  return resolveApiBaseUrl();
 }
 
 /**
@@ -297,6 +330,7 @@ export async function confirmBackendMockPurchase(
   confirmation: BackendConfirmationRequest,
 ): Promise<BackendConfirmationResponse> {
   const enabled =
+    process.env.NODE_ENV === "development" &&
     process.env.NEXT_PUBLIC_ENABLE_MOCK_CONFIRMATION ===
     "true";
 
