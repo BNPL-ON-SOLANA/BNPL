@@ -132,12 +132,14 @@ The real devnet suite is opt in and is separate from the backend test command. S
 ## Test results
 
 ![Devnet test suite status](docs/screenshots/devnet-tests.png)
+![Devnet test suite status](docs/screenshots/program-test1.png)
+![Devnet test suite status](docs/screenshots/program-test2.png)
 
 Devnet run: see the screenshot. Date and result are recorded below.
 
-Date:
+Date: 13/12/2026
 
-Result:
+Result:test result: ok. 70 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 20.66s
 
 ## Team
 
