@@ -73,7 +73,7 @@ describe("BNPL program LiteSVM contract (spec: Capstone Deliverable 2)", () => {
 
   it("pins the account layouts the backend and frontend build transactions from", () => {
     const accounts = (n: string) => ix(n)?.accounts.map((a) => a.name);
-    assert.deepEqual(accounts("initialize_pool"), ["admin", "pool_config", "settlement_mint", "vault_token_account", "system_program", "token_program", "associated_token_program"]);
+    assert.deepEqual(accounts("initialize_pool"), ["admin", "pool_config", "settlement_mint", "vault_token_account", "system_program", "token_program", "associated_token_program", "program_data"]);
     assert.deepEqual(accounts("create_customer_credit"), ["customer", "customer_credit", "system_program"]);
     assert.deepEqual(accounts("set_credit_limit"), ["admin", "pool_config", "customer", "customer_credit"]);
     assert.deepEqual(accounts("register_merchant"), ["merchant", "merchant_account", "system_program"]);
@@ -94,7 +94,7 @@ describe("BNPL program LiteSVM contract (spec: Capstone Deliverable 2)", () => {
       "CreditLimitExceeded", "InsufficientVaultLiquidity", "InvalidSettlementAccount", "DuplicatePurchase", "WrongRepayer",
       "InvalidRepaymentAmount", "RepaymentExceedsDebt", "InvalidCustomerTokenAccount", "MathOverflow",
       // additions beyond the spec
-      "UnauthorizedMerchantUpdate", "CustomerHasOverduePurchase", "PurchaseNotOutstanding", "PurchaseNotOverdue",
+      "UnauthorizedMerchantUpdate", "CustomerHasOverduePurchase", "PurchaseNotOutstanding", "PurchaseNotOverdue","UnauthorizedPoolInitialization",
     ];
     expected.forEach((name, i) => assert.equal(errors.get(name), 6000 + i, `error ${name}`));
     assert.equal(errors.size, expected.length, "unexpected extra errors");

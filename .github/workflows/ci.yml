@@ -83,8 +83,9 @@ jobs:
         if: matrix.name == 'program'
         working-directory: program
         run: cargo test -p bnpl_program --test brute
-      
-      # Installation of Anchor CLI
+
+      # litesvm.test.ts reads target/idl/bnpl_program.json, which needs the Anchor CLI.
+      # Version matches Anchor.toml and the =1.2.1 pin in Cargo.toml.
       - name: Install Anchor (program lane)
         if: matrix.name == 'program'
         run: |
@@ -94,13 +95,6 @@ jobs:
           avm use 1.2.1
           anchor --version
 
-      # TODO(you): litesvm.test.ts reads target/idl/bnpl_program.json, which only
-      # `anchor build` produces. Install the Anchor CLI here, pinned to the version
-      # in Cargo.toml (1.2.1), following the official Anchor install docs. I could not
-      # verify current install commands, so I have not written them for you.
-      #   - name: Install Anchor (program lane)
-      #     if: matrix.name == 'program'
-      #     run: ...
       - name: Generate IDL (program lane)
         if: matrix.name == 'program'
         working-directory: program
