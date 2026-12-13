@@ -6,8 +6,10 @@
 flowchart LR
   Customer[Customer] --> Wallet[Customer wallet]
   Wallet --> Frontend[Frontend]
-  Frontend --> Backend[Backend<br/>Advisory credit check<br/>Builds unsigned transaction]
-  Backend -->|Solana Pay request response| Wallet
+  Frontend -->|Checkout| SolanaPay[Solana Pay request]
+  SolanaPay -->|Metadata or transaction request| Backend[Backend<br/>Advisory credit check<br/>Builds unsigned transaction]
+  Backend -->|Unsigned transaction| SolanaPay
+  SolanaPay --> Wallet
   Wallet -->|Signed purchase transaction| Program[BNPL program]
   Program --> PoolConfig[Pool config]
   Program --> CustomerCredit[Customer credit]
