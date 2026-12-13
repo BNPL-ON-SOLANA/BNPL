@@ -31,3 +31,13 @@ export type CheckoutValidationResult =
       valid: false;
       error: string;
     };
+
+/**
+ * Wallet-compatible Solana Pay transaction request.
+ */
+export interface SolanaPayTransactionRequestLink {
+  url: string;
+  transactionRequestUrl: string;
+  request: CheckoutPaymentRequest;
+  mode: "solana-pay-transaction-request";
+}
