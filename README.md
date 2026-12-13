@@ -1,29 +1,106 @@
 # BNPL on Solana Pay
 
-BNPL on Solana Pay is a capstone project for exploring a Buy Now, Pay Later checkout flow through Solana Pay. This repository currently contains only a shared codebase skeleton. Product rules and program instructions will be added after the team agrees on the specification.
+BNPL on Solana Pay lets a customer pay a registered merchant now and repay the pool later. The program tracks each customer's credit limit and debt on Solana. It gives a customer more time to pay without asking the merchant to wait for repayment.
 
-## Folder map
+The backend helps prepare a checkout and show account information. It is advisory only. The Solana program is the final authority for credit limits, merchant status, purchase records, token transfers and repayments.
 
-`program/` contains the Rust Anchor program and TypeScript LiteSVM tests. Laolu owns this lane.
+## Live devnet addresses
 
-`backend/` contains the Node.js, TypeScript, Express and Prisma backend. James owns this lane.
+The values below were read from the devnet pool account using the repository decoder and the public devnet RPC.
 
-`app/` contains the Next.js customer and merchant interface, with Solana wallet support. George owns this lane.
+<table>
+<thead><tr><th>Item</th><th>Address</th></tr></thead>
+<tbody>
+<tr><td>Program</td><td><code>4qB9RLbe3d6saGr3d551xPUmQCVPq5G2Gi9a7txrcjeM</code></td></tr>
+<tr><td>Pool config</td><td><code>HSHnrGnV6EUHfJo4SiWzc76B2nxzAs9LXxCpM8eEC9re</code></td></tr>
+<tr><td>Settlement mint</td><td><code>BkATC8byDEz23MTDb4XDeGo5bcyoCqi3n1x7kTDjD6Xg</code></td></tr>
+<tr><td>Pool vault</td><td><code>Gk9Sy1pW1JNbB9aA8T25eiLMwmc4uFsKs59NWUSXYcwc</code></td></tr>
+</tbody>
+</table>
 
-`docs/` contains shared project notes and the API contract.
+The pool config, mint and vault are live account values and can change if the program is redeployed or a new pool is created. Do not send funds without checking the current devnet state.
 
-## Run each lane
+## How the system works
 
-From `program/`, install the packages with `npm install`, build with `npm run build`, and test with `npm test`.
+The customer uses a wallet in the frontend. The backend returns merchant details and an unsigned transaction for the Solana Pay checkout. The customer reviews and signs it. The program checks the customer's available credit and the merchant status, then transfers settlement tokens from the vault to the merchant. Repayment moves tokens from the customer back to the vault.
 
-From `backend/`, install the packages with `npm install`, and test with `npm test`.
+The flowchart, purchase and repayment sequence, and purchase state diagram are in the [Mermaid diagrams](docs/diagrams.md).
 
-From `app/`, install the packages with `npm install`, and run the development server with `npm run dev`.
+## Program addresses
 
-Each lane has a README with its exact local commands. The skeleton uses local or devnet settings only. It does not include keys, seed phrases or environment files.
+<table>
+<thead><tr><th>Address</th><th>Seeds</th><th>Purpose</th></tr></thead>
+<tbody>
+<tr><td>Pool config</td><td><code>pool</code></td><td>Stores the administrator, mint, vault and reserve settings</td></tr>
+<tr><td>Customer credit</td><td><code>credit</code>, customer address</td><td>Stores the credit limit, used credit and overdue count</td></tr>
+<tr><td>Merchant</td><td><code>merchant</code>, merchant address</td><td>Stores merchant ownership and active status</td></tr>
+<tr><td>Purchase</td><td><code>purchase</code>, customer address, sixteen byte purchase identifier</td><td>Stores the debt and its status</td></tr>
+<tr><td>Vault token account</td><td>Associated token address for the pool config and settlement mint</td><td>Holds settlement tokens for purchases and repayments</td></tr>
+</tbody>
+</table>
 
-## Team workflow
+## Program instructions
 
-After the skeleton is merged, create a branch from the latest `main`. Use a feature prefix and short topic for features and a fix prefix and short topic for bug fixes. Keep pull requests small and focused. Work only in your own lane unless the group agrees to a shared change. Open a pull request against `main` with the pull request template. James reviews and merges pull requests.
+<table>
+<thead><tr><th>Instruction</th><th>Who can call it</th></tr></thead>
+<tbody>
+<tr><td><code>initialize_pool</code></td><td>The program upgrade authority only</td></tr>
+<tr><td><code>create_customer_credit</code></td><td>The customer creating their own account</td></tr>
+<tr><td><code>set_credit_limit</code></td><td>The pool administrator</td></tr>
+<tr><td><code>register_merchant</code></td><td>The merchant wallet registering itself</td></tr>
+<tr><td><code>set_merchant_active</code></td><td>The pool administrator</td></tr>
+<tr><td><code>deposit_liquidity</code></td><td>A token holder depositing into the pool</td></tr>
+<tr><td><code>withdraw_liquidity</code></td><td>The pool administrator, within the withdrawal reserve rule</td></tr>
+<tr><td><code>authorize_purchase</code></td><td>The customer paying an active merchant</td></tr>
+<tr><td><code>repay_purchase</code></td><td>The customer who owns the purchase</td></tr>
+<tr><td><code>mark_overdue</code></td><td>Any caller after the purchase due time</td></tr>
+</tbody>
+</table>
 
-The shared docs contract and the program IDL are shared files. James owns the API contract and Laolu owns the program IDL. Tell the group before changing either file.
+## Security notes
+
+The backend credit check is advisory. The program checks credit and account state again before any purchase.
+
+Only the upgrade authority can initialize the pool. The configured minimum liquidity reserve limits administrator withdrawals. A purchase may draw the vault below that reserve.
+
+The backend permits the configured frontend origin and localhost origins during development on customer and setup routes. The Solana Pay routes allow any origin because wallets call them directly and they return merchant labels or unsigned transactions.
+
+Never commit keypairs, secret phrases or environment files. The upgrade authority should be a deliberate key and should be a multisig for any real deployment.
+
+## Test suites
+
+Run these commands from the repository root.
+
+<table>
+<thead><tr><th>Suite</th><th>Command</th></tr></thead>
+<tbody>
+<tr><td>Rust brute suite</td><td><code>cd program &amp;&amp; cargo test brute</code></td></tr>
+<tr><td>Program type check and LiteSVM tests</td><td><code>cd program &amp;&amp; npm run ci:test</code></td></tr>
+<tr><td>Backend tests</td><td><code>cd backend &amp;&amp; npm test</code></td></tr>
+<tr><td>Backend TypeScript check</td><td><code>cd backend &amp;&amp; npm run build</code></td></tr>
+<tr><td>App tests, type check and build</td><td><code>cd app &amp;&amp; npm test</code></td></tr>
+<tr><td>App TypeScript check</td><td><code>cd app &amp;&amp; npm run typecheck</code></td></tr>
+</tbody>
+</table>
+
+The real devnet suite is opt in and is separate from the backend test command. Set `RPC_URL`, `PROGRAM_ID`, `SETTLEMENT_MINT`, `MERCHANT_WALLET`, `ADMIN_KEYPAIR`, `MERCHANT_KEYPAIR` and `CUSTOMER_KEYPAIR`, then run <code>cd backend &amp;&amp; npm run test:devnet</code>. It refuses any cluster other than devnet and sends real transactions. Use funded test wallets only. No live transactions were sent for this documentation change.
+
+## Test results
+
+<img src="docs/screenshots/devnet&#45;tests.png" alt="Devnet test suite status">
+
+The image states that the devnet suite was not run because its required environment values were not configured. The final local suite counts are recorded after verification.
+
+## Team
+
+James maintains the backend and shared API contract. George maintains the app. Laolu maintains the Solana program and its IDL.
+
+## Not done yet
+
+<ol>
+<li>Run the real devnet suite with funded test wallets and the required environment values.</li>
+<li>Complete any team review and approval before a production deployment.</li>
+<li>Choose and protect the upgrade authority with a deliberate key or a multisig before any real deployment.</li>
+</ol>
+
+The project does not deploy to mainnet as part of this work.
