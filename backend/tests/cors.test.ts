@@ -10,11 +10,25 @@ describe("CORS origins", () => {
     expect(response.headers["access-control-allow-origin"]).toBe("https://shop.example");
   });
 
-  it("does not allow an unconfigured origin", async () => {
+  it("blocks an unconfigured origin on purchase confirmation", async () => {
     const response = await request(createApp({ frontendOrigin: "https://shop.example", isDevelopment: false }))
-      .get("/health")
+      .post("/purchases/confirm")
       .set("Origin", "https://untrusted.example");
     expect(response.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
+  it("allows any origin on pay endpoints and responds to preflight", async () => {
+    const app = createApp({ frontendOrigin: "https://shop.example", isDevelopment: false });
+    const response = await request(app)
+      .get("/pay/demo-merchant")
+      .set("Origin", "https://untrusted.example");
+    const preflight = await request(app)
+      .options("/pay/demo-merchant")
+      .set("Origin", "https://untrusted.example")
+      .set("Access-Control-Request-Method", "POST");
+    expect(response.headers["access-control-allow-origin"]).toBe("*");
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers["access-control-allow-origin"]).toBe("*");
   });
 
   it("allows loopback origins only in development", async () => {
