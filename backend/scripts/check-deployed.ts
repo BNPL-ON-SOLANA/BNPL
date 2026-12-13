@@ -1,5 +1,5 @@
 import { Connection, PublicKey } from "@solana/web3.js";
-import { decodePoolConfig, findCreditPda, findPoolPda } from "../src/chain/pda.js";
+import { decodeCustomerCreditAccount, decodePoolConfig, findCreditPda, findPoolPda } from "../src/chain/pda.js";
 import { PROGRAM_ID } from "../src/chain/contract.js";
 import { assertUpgradeableLoaderOwner, customerCreditLayout, decodeProgramAccount, decodeProgramDataAccount } from "../src/chain/deployed-program.js";
 
@@ -35,6 +35,7 @@ async function main(): Promise<void> {
   if (!creditInfo) throw new Error("Customer credit account does not exist");
   if (!creditInfo.owner.equals(programId)) throw new Error("Customer credit account has the wrong owner");
   const layout = customerCreditLayout(creditInfo.data.length);
+  const creditAccount = decodeCustomerCreditAccount(Buffer.from(creditInfo.data));
 
   console.log(JSON.stringify({
     programId: programId.toBase58(),
@@ -46,6 +47,7 @@ async function main(): Promise<void> {
     customerCreditAddress: customerCreditAddress.toBase58(),
     customerCreditDataLength: creditInfo.data.length,
     customerCreditLayout: layout === "new" ? "61 byte new" : "57 byte old",
+    customerCreditAccount: Object.fromEntries(Object.entries(creditAccount).map(([key, value]) => [key, typeof value === "bigint" ? value.toString() : value])),
   }, null, 2));
 }
 
