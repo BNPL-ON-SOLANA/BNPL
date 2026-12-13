@@ -6,7 +6,7 @@ This folder is the Anchor program lane for BNPL on Solana Pay. It is only a proj
 
 Run `npm install` in this folder.
 
-Run `npm run build` to build with the working project flags, `--tools-version v1.52` and `--arch v2`.
+Run `npm run build` to build with the working project toolchain and architecture flags.
 
 Run `npm test` to build, type check and run the LiteSVM smoke test.
 

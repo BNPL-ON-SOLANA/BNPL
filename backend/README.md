@@ -80,6 +80,14 @@ The real chain reader waits for Laolu's published IDL.
 
 The program contract is in `src/chain/contract.ts`.
 
+## Not done yet
+
+The deployed devnet program may still contain old customer credit layouts.
+
+The backend tries the new layout first and falls back to the old layout.
+
+The merged program must be deployed before the overdue and merchant commands can be used in production.
+
 ## Tests
 
 Run `npm install`.
@@ -122,19 +130,19 @@ Set `MERCHANT_KEYPAIR` to a local merchant keypair file path for merchant regist
 
 Set `CUSTOMER_KEYPAIR` to a local customer keypair file path for customer commands.
 
-Run `npx tsx scripts/admin.ts init-pool 259200 0`.
+Run the admin script init pool command with period 259200 and reserve 0.
 
-Run `npx tsx scripts/admin.ts register-merchant` before merchant activation.
+Run the admin script register merchant command before merchant activation.
 
-Run `npx tsx scripts/admin.ts activate-merchant MERCHANT_WALLET`.
+Run the admin script activate merchant command with the merchant wallet.
 
-Run `npx tsx scripts/admin.ts set-limit CUSTOMER_WALLET 1000000`.
+Run the admin script set limit command with the customer wallet and 1000000.
 
 Run `npx tsx scripts/admin.ts deposit 1000000`.
 
 Run `npx tsx scripts/admin.ts status`.
 
-Run `npx tsx scripts/admin.ts create-credit` to create the customer credit account.
+Run the admin script create credit command to create the customer credit account.
 
 Run `npx tsx scripts/admin.ts buy 50000` to authorize a purchase for the configured merchant.
 
