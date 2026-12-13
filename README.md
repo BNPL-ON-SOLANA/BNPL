@@ -77,34 +77,28 @@ See the [project specification](docs/specification.md) and [API contract](docs/a
 
 ## Program addresses
 
-<table>
-<thead><tr><th>Address</th><th>Seeds</th><th>Purpose</th></tr></thead>
-<tbody>
-<tr><td>Pool config</td><td><code>pool</code></td><td>Stores the administrator, mint, vault and reserve settings</td></tr>
-<tr><td>Customer credit</td><td><code>credit</code>, customer address</td><td>Stores the credit limit, used credit and overdue count</td></tr>
-<tr><td>Merchant</td><td><code>merchant</code>, merchant address</td><td>Stores merchant ownership and active status</td></tr>
-<tr><td>Purchase</td><td><code>purchase</code>, customer address, sixteen byte purchase identifier</td><td>Stores the debt and its status</td></tr>
-<tr><td>Vault token account</td><td>Associated token address for the pool config and settlement mint</td><td>Holds settlement tokens for purchases and repayments</td></tr>
-</tbody>
-</table>
+| Address | Seeds | Purpose |
+| --- | --- | --- |
+| Pool config | `pool` | Stores the administrator, mint, vault and reserve settings |
+| Customer credit | `credit`, customer address | Stores the credit limit, used credit and overdue count |
+| Merchant | `merchant`, merchant address | Stores merchant ownership and active status |
+| Purchase | `purchase`, customer address, sixteen byte purchase identifier | Stores the debt and its status |
+| Vault token account | Associated token address for the pool config and settlement mint | Holds settlement tokens for purchases and repayments |
 
 ## Program instructions
 
-<table>
-<thead><tr><th>Instruction</th><th>Who can call it</th></tr></thead>
-<tbody>
-<tr><td><code>initialize_pool</code></td><td>The program upgrade authority only</td></tr>
-<tr><td><code>create_customer_credit</code></td><td>The customer creating their own account</td></tr>
-<tr><td><code>set_credit_limit</code></td><td>The pool administrator</td></tr>
-<tr><td><code>register_merchant</code></td><td>The merchant wallet registering itself</td></tr>
-<tr><td><code>set_merchant_active</code></td><td>The pool administrator</td></tr>
-<tr><td><code>deposit_liquidity</code></td><td>A token holder depositing into the pool</td></tr>
-<tr><td><code>withdraw_liquidity</code></td><td>The pool administrator, within the withdrawal reserve rule</td></tr>
-<tr><td><code>authorize_purchase</code></td><td>The customer paying an active merchant</td></tr>
-<tr><td><code>repay_purchase</code></td><td>The customer who owns the purchase</td></tr>
-<tr><td><code>mark_overdue</code></td><td>Any caller after the purchase due time</td></tr>
-</tbody>
-</table>
+| Instruction | Who can call it |
+| --- | --- |
+| `initialize_pool` | The program upgrade authority only |
+| `create_customer_credit` | The customer creating their own account |
+| `set_credit_limit` | The pool administrator |
+| `register_merchant` | The merchant wallet registering itself |
+| `set_merchant_active` | The pool administrator |
+| `deposit_liquidity` | A token holder depositing into the pool |
+| `withdraw_liquidity` | The pool administrator, within the withdrawal reserve rule |
+| `authorize_purchase` | The customer paying an active merchant |
+| `repay_purchase` | The customer who owns the purchase |
+| `mark_overdue` | Any caller after the purchase due time |
 
 ## Security notes
 
@@ -120,29 +114,26 @@ Never commit keypairs, secret phrases or environment files. The upgrade authorit
 
 Run these commands from the repository root.
 
-<table>
-<thead><tr><th>Suite</th><th>Command</th></tr></thead>
-<tbody>
-<tr><td>Rust brute suite</td><td><code>cd program &amp;&amp; cargo test &#45;&#45;test brute</code></td></tr>
-<tr><td>Program type check and LiteSVM tests</td><td><code>cd program &amp;&amp; npm run ci:test</code></td></tr>
-<tr><td>Backend tests</td><td><code>cd backend &amp;&amp; npm test</code></td></tr>
-<tr><td>Backend TypeScript check</td><td><code>cd backend &amp;&amp; npm run build</code></td></tr>
-<tr><td>App tests, type check and build</td><td><code>cd app &amp;&amp; npm test</code></td></tr>
-<tr><td>App TypeScript check</td><td><code>cd app &amp;&amp; npm run typecheck</code></td></tr>
-</tbody>
-</table>
+| Suite | Command |
+| --- | --- |
+| Rust brute suite | `cd program && cargo test --test brute` |
+| Program type check and LiteSVM tests | `cd program && npm run ci:test` |
+| Backend tests | `cd backend && npm test` |
+| Backend TypeScript check | `cd backend && npm run build` |
+| App tests, type check and build | `cd app && npm test` |
+| App TypeScript check | `cd app && npm run typecheck` |
 
 The Rust test target is named `brute`. The text filter form `cargo test brute` matches no test names in this repository, so use the target command in the table.
 
-The real devnet suite is opt in and is separate from the backend test command. Set `RPC_URL`, `PROGRAM_ID`, `SETTLEMENT_MINT`, `MERCHANT_WALLET`, `ADMIN_KEYPAIR`, `MERCHANT_KEYPAIR` and `CUSTOMER_KEYPAIR`, then run <code>cd backend &amp;&amp; npm run test:devnet</code>. It refuses any cluster other than devnet and sends real transactions. Use funded test wallets only. No live transactions were sent for this documentation change.
+The real devnet suite is opt in and is separate from the backend test command. Set `RPC_URL`, `PROGRAM_ID`, `SETTLEMENT_MINT`, `MERCHANT_WALLET`, `ADMIN_KEYPAIR`, `MERCHANT_KEYPAIR` and `CUSTOMER_KEYPAIR`, then run `cd backend && npm run test:devnet`. It refuses any cluster other than devnet and sends real transactions. Use funded test wallets only. No live transactions were sent for this documentation change.
 
 ## Test results
 
-<img src="docs/screenshots/devnet&#45;tests.png" alt="Devnet test suite status">
+![Devnet test suite status](docs/screenshots/devnet-tests.png)
 
 The image states that the devnet suite was not run because its required environment values were not configured. The local verification results are:
 
-<p>Rust brute suite: 70 passed and 1 ignored. Program LiteSVM suite: 6 passed. Backend suite: 75 passed. App suite: 75 passed. Backend TypeScript check: passed. App TypeScript check: passed. Devnet suite: not run because all seven required environment values were absent.</p>
+Rust brute suite: 70 passed and 1 ignored. Program LiteSVM suite: 6 passed. Backend suite: 75 passed. App suite: 75 passed. Backend TypeScript check: passed. App TypeScript check: passed. Devnet suite: not run because all seven required environment values were absent.
 
 ## Team
 
@@ -150,10 +141,8 @@ James maintains the backend and shared API contract. George maintains the app. L
 
 ## Not done yet
 
-<ol>
-<li>Run the real devnet suite with funded test wallets and the required environment values.</li>
-<li>Complete any team review and approval before a production deployment.</li>
-<li>Choose and protect the upgrade authority with a deliberate key or a multisig before any real deployment.</li>
-</ol>
+1. Run the real devnet suite with funded test wallets and the required environment values.
+2. Complete any team review and approval before a production deployment.
+3. Choose and protect the upgrade authority with a deliberate key or a multisig before any real deployment.
 
 The project does not deploy to mainnet as part of this work.
