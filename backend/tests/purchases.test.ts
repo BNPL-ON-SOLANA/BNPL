@@ -5,6 +5,7 @@ import { createApp } from "../src/server.js";
 import { SqlitePurchaseStore } from "../src/services/purchase-store.js";
 import { MockChainReader } from "../src/chain/reader.js";
 import { vi } from "vitest";
+import { loadEnv } from "../src/config/env.js";
 
 const wallet = new PublicKey("11111111111111111111111111111111").toBase58();
 const reference = "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ";
@@ -67,10 +68,11 @@ describe("purchase tracking", () => {
 
   it("rejects an expired reference and cleans expired rows", async () => {
     let now = 100;
-    const store = new SqlitePurchaseStore(":memory:", 10);
+    const env = loadEnv({ RPC_URL: "https://api.devnet.solana.com", PROGRAM_ID: "program", POOL_ADDRESS: "pool", SETTLEMENT_MINT: "mint", CHAIN_MODE: "mock", ORDER_TTL_SECONDS: "10" });
+    const store = new SqlitePurchaseStore(":memory:", env.ORDER_TTL_SECONDS);
     const reader = new MockChainReader();
     const readerSpy = vi.spyOn(reader, "findPendingOrderReference");
-    const app = createApp({ store, chainReader: reader, clock: () => now, pendingOrderTtlSeconds: 10 });
+    const app = createApp({ store, chainReader: reader, clock: () => now, pendingOrderTtlSeconds: env.ORDER_TTL_SECONDS });
     await request(app).post("/pay/demo-merchant").query({ amount: 50, reference }).send({ account: wallet });
     now = 111;
     const expired = await request(app).post("/purchases/confirm").send({ signature: "e".repeat(64), reference });

@@ -50,9 +50,9 @@ The required names are `RPC_URL`, `PROGRAM_ID`, `POOL_ADDRESS`, `SETTLEMENT_MINT
 
 `MERCHANT_WALLET` is also required when `CHAIN_MODE=real`.
 
-The optional names are `PORT`, `DB_PATH`, `PENDING_ORDER_TTL_SECONDS`, and `PENDING_ORDER_GRACE_SECONDS`.
+The optional names are `PORT`, `DB_PATH`, `ORDER_TTL_SECONDS`, and `PENDING_ORDER_GRACE_SECONDS`.
 
-The pending order TTL defaults to 900 seconds.
+The order TTL defaults to 900 seconds. `PENDING_ORDER_TTL_SECONDS` remains supported as an older name.
 
 The pending order grace period defaults to 3600 seconds.
 
