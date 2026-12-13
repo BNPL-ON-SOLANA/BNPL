@@ -44,6 +44,8 @@ export function createApp(options: BackendOptions = {}) {
   }));
   app.use(express.json());
   app.use(healthRouter);
+  // Wallets call these endpoints directly and they only return a label or an unsigned transaction.
+  app.use("/pay", cors());
   app.use(createPayRouter(resolvedOptions));
   app.use(createPurchaseRouter(resolvedOptions));
   app.use(createSetupRouter(resolvedOptions));

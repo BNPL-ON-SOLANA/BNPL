@@ -97,4 +97,5 @@ export const errorCodes = {
   CustomerHasOverduePurchase: 6023,
   PurchaseNotOutstanding: 6024,
   PurchaseNotOverdue: 6025,
+  UnauthorizedPoolInitialization: 6026,
 } as const;
