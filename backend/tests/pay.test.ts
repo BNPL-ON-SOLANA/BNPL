@@ -12,7 +12,13 @@ describe("Solana Pay request", () => {
   it("returns merchant label and icon", async () => {
     const response = await request(createApp()).get("/pay/demo-merchant");
     expect(response.status).toBe(200);
-    expect(response.body).toMatchObject({ label: "Demo BNPL Merchant" });
+    expect(response.body).toMatchObject({ label: "Demo BNPL Merchant", icon: "https://example.com/icon.png" });
+  });
+
+  it("uses the configured merchant icon URL", async () => {
+    const response = await request(createApp({ iconUrl: "https://merchant.example/icon.png" })).get("/pay/demo-merchant");
+    expect(response.status).toBe(200);
+    expect(response.body.icon).toBe("https://merchant.example/icon.png");
   });
 
   it("returns an unsigned base64 transaction", async () => {

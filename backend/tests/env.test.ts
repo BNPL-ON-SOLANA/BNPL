@@ -5,7 +5,13 @@ describe("environment defaults", () => {
   it("defaults the database path and order TTL", () => {
     const env = loadEnv({ RPC_URL: "https://api.devnet.solana.com", PROGRAM_ID: "program", POOL_ADDRESS: "pool", SETTLEMENT_MINT: "mint", CHAIN_MODE: "mock" });
     expect(env.DATABASE_PATH).toBe("./data/bnpl.sqlite");
+    expect(env.ICON_URL).toBe("https://example.com/icon.png");
     expect(env.ORDER_TTL_SECONDS).toBe(900);
+  });
+
+  it("uses ICON_URL when configured", () => {
+    const required = { RPC_URL: "https://api.devnet.solana.com", PROGRAM_ID: "program", POOL_ADDRESS: "pool", SETTLEMENT_MINT: "mint", CHAIN_MODE: "mock" };
+    expect(loadEnv({ ...required, ICON_URL: "https://merchant.example/icon.png" }).ICON_URL).toBe("https://merchant.example/icon.png");
   });
 
   it("uses ORDER_TTL_SECONDS and supports the previous pending order name", () => {

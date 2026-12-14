@@ -19,8 +19,8 @@ const mockMerchant: Merchant = {
 export class MerchantService {
   private readonly merchants: Map<string, Merchant>;
 
-  constructor(merchantWallet?: PublicKey) {
-    this.merchants = new Map([[mockMerchant.id, merchantWallet ? { ...mockMerchant, wallet: merchantWallet } : mockMerchant]]);
+  constructor(merchantWallet?: PublicKey, iconUrl = mockMerchant.icon) {
+    this.merchants = new Map([[mockMerchant.id, { ...mockMerchant, icon: iconUrl, ...(merchantWallet ? { wallet: merchantWallet } : {}) }]]);
   }
 
   findById(id: string): Merchant | undefined {

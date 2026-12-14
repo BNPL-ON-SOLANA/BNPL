@@ -23,6 +23,7 @@ createApp({
   connection,
   merchantWallet: env.MERCHANT_WALLET ? new PublicKey(env.MERCHANT_WALLET) : undefined,
   frontendOrigin: env.FRONTEND_ORIGIN,
+  iconUrl: env.ICON_URL,
 }).listen(env.PORT, "0.0.0.0", () => {
   console.log(`Backend listening on 0.0.0.0:${env.PORT}; chain mode=${env.CHAIN_MODE}; program id=${programId.toBase58()}; FRONTEND_ORIGIN set=${Boolean(env.FRONTEND_ORIGIN)}`);
 });

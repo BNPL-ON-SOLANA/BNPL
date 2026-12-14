@@ -13,6 +13,7 @@ const envSchema = z.object({
   PENDING_ORDER_GRACE_SECONDS: z.coerce.number().int().nonnegative().default(3600),
   MERCHANT_WALLET: z.string().min(1).optional(),
   FRONTEND_ORIGIN: z.string().url().optional(),
+  ICON_URL: z.string().url().default("https://example.com/icon.png"),
 });
 
 export type AppEnv = Omit<z.infer<typeof envSchema>, "ORDER_TTL_SECONDS"> & { ORDER_TTL_SECONDS: number };
