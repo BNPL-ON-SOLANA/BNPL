@@ -36,7 +36,7 @@ The vault is the associated token address for the pool config PDA, the token pro
 | PoolConfig | 121 |
 | CustomerCreditAccount | 61 |
 | MerchantAccount | 42 |
-| PurchaseRecord | 130 |
+| PurchaseRecord | 122 |
 
 These sizes include the eight byte Anchor account discriminator. The customer account includes a four byte overdue count.
 

@@ -75,7 +75,7 @@ stateDiagram-v2
   Overdue --> Repaid: Full repayment
 ```
 
-See the [project specification](docs/specification.md) and [API contract](docs/api-contract.md) for additional details.
+See the [project specification](docs/specification.md), [architecture](docs/architecture.md) and [API contract](docs/api-contract.md) for additional details.
 
 ## Program addresses
 
