@@ -1,0 +1,16 @@
+.git
+.env
+**/.env
+node_modules
+**/node_modules
+*.sqlite
+**/*.sqlite
+*keypair*.json
+**/*keypair*.json
+*.keypair.json
+**/*.keypair.json
+id.json
+**/id.json
+tests
+**/tests
+devnet-tests
