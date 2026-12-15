@@ -40,6 +40,14 @@ export function createPurchaseRouter(options: BackendOptions = {}) {
       response.status(201).json(result);
     } catch (error) { next(error); }
   });
+  router.get("/orders/:reference", (request, response, next) => {
+    try {
+      const reference = wallet(request.params.reference, "reference");
+      const order = store.getOrderStatus(reference, clock());
+      if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "No order exists for this reference");
+      response.json(order);
+    } catch (error) { next(error); }
+  });
   router.get("/customers/:wallet/credit", async (request, response, next) => {
     try {
       const customer = wallet(request.params.wallet, "wallet");

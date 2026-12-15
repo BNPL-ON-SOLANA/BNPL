@@ -24,6 +24,31 @@ describe("purchase tracking", () => {
     expect(history.body.purchases[0].status).toBe("Outstanding");
   });
 
+  it("reports pending, confirmed, expired, and unknown order status", async () => {
+    let now = 100;
+    const store = new SqlitePurchaseStore(":memory:", 10, 30);
+    const app = createApp({ store, clock: () => now, pendingOrderTtlSeconds: 10, pendingOrderGraceSeconds: 30 });
+    const paidReference = "8opHzTAnfzRpPEx21XtnrVTX28YQuCpAjcn1PczScKh";
+    await request(app).post("/pay/demo-merchant").query({ amount: 50, reference }).send({ account: wallet });
+
+    const pending = await request(app).get(`/orders/${reference}`);
+    expect(pending.status).toBe(200);
+    expect(pending.body).toMatchObject({ status: "pending", amount: "50", createdAt: 100, signature: null });
+
+    await request(app).post("/purchases/confirm").send({ signature: "a".repeat(64), reference });
+    const confirmed = await request(app).get(`/orders/${reference}`);
+    expect(confirmed.body).toMatchObject({ status: "confirmed", amount: "50", createdAt: 100, signature: "a".repeat(64) });
+
+    await request(app).post("/pay/demo-merchant").query({ amount: 60, reference: paidReference }).send({ account: wallet });
+    now = 111;
+    const expired = await request(app).get(`/orders/${paidReference}`);
+    expect(expired.status).toBe(200);
+    expect(expired.body).toMatchObject({ status: "expired", amount: "60", createdAt: 100, signature: null });
+
+    const unknown = await request(app).get(`/orders/${"ComputeBudget111111111111111111111111111111"}`);
+    expect(unknown.status).toBe(404);
+  });
+
   it("rejects a duplicate signature", async () => {
     const app = createApp();
     await request(app).post("/pay/demo-merchant").query({ amount: 50, reference }).send({ account: wallet });

@@ -21,12 +21,21 @@ export interface PendingOrder {
   createdAt: number;
 }
 
+export interface OrderStatusSnapshot {
+  status: "pending" | "confirmed" | "expired";
+  purchaseId: string;
+  signature: string | null;
+  amount: string;
+  createdAt: number;
+}
+
 export interface PurchaseStore {
   savePendingOrder(order: PendingOrder): void;
   getPendingOrder(reference: string, now: number): PendingOrder | null;
   getPendingOrderWithinGrace(reference: string, now: number): PendingOrder | null;
   listPendingOrders(now: number): PendingOrder[];
   listPendingOrdersWithinGrace(now: number): PendingOrder[];
+  getOrderStatus(reference: string, now: number): OrderStatusSnapshot | null;
   isPendingOrderExpired(reference: string, now: number): boolean;
   deleteExpiredPendingOrders(now: number): void;
   hasPurchase(purchaseId: string): boolean;
@@ -49,7 +58,9 @@ export class SqlitePurchaseStore implements PurchaseStore {
       outstanding_debt TEXT NOT NULL,
       amount_repaid TEXT NOT NULL,
       due_at TEXT NOT NULL,
-      status TEXT NOT NULL
+      status TEXT NOT NULL,
+      reference TEXT,
+      created_at INTEGER
     );
     CREATE TABLE IF NOT EXISTS pending_orders (
       reference TEXT PRIMARY KEY,
@@ -59,10 +70,24 @@ export class SqlitePurchaseStore implements PurchaseStore {
       customer TEXT NOT NULL,
       created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS expired_orders (
+      reference TEXT PRIMARY KEY,
+      purchase_id TEXT NOT NULL,
+      amount TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
     CREATE UNIQUE INDEX IF NOT EXISTS purchases_signature_unique ON purchases(signature)`);
+    const purchaseColumns = this.db.pragma("table_info(purchases)") as { name: string }[];
+    if (!purchaseColumns.some(({ name }) => name === "reference")) {
+      this.db.exec("ALTER TABLE purchases ADD COLUMN reference TEXT");
+    }
+    if (!purchaseColumns.some(({ name }) => name === "created_at")) {
+      this.db.exec("ALTER TABLE purchases ADD COLUMN created_at INTEGER");
+    }
   }
 
   savePendingOrder(order: PendingOrder) {
+    this.db.prepare("DELETE FROM expired_orders WHERE reference = ?").run(order.reference);
     this.db.prepare(`INSERT INTO pending_orders
       (reference, purchase_id, amount, merchant, customer, created_at)
       VALUES (@reference, @purchaseId, @amount, @merchant, @customer, @createdAt)`).run(order);
@@ -86,13 +111,39 @@ export class SqlitePurchaseStore implements PurchaseStore {
     return (this.db.prepare("SELECT reference, purchase_id as purchaseId, amount, merchant, customer, created_at as createdAt FROM pending_orders ORDER BY created_at DESC").all() as PendingOrder[]).filter((order) => now - order.createdAt <= this.pendingOrderTtlSeconds + this.pendingOrderGraceSeconds);
   }
 
+  getOrderStatus(reference: string, now: number): OrderStatusSnapshot | null {
+    const purchase = this.db.prepare(`SELECT purchase_id as purchaseId, signature, original_amount as amount, created_at as createdAt
+      FROM purchases WHERE reference = ?`).get(reference) as Omit<OrderStatusSnapshot, "status"> | null;
+    if (purchase && purchase.createdAt !== null) {
+      return { ...purchase, status: "confirmed" };
+    }
+    const pending = this.db.prepare(`SELECT purchase_id as purchaseId, amount, created_at as createdAt
+      FROM pending_orders WHERE reference = ?`).get(reference) as { purchaseId: string; amount: string; createdAt: number } | null;
+    if (pending) {
+      return {
+        ...pending,
+        signature: null,
+        status: now - pending.createdAt <= this.pendingOrderTtlSeconds ? "pending" : "expired",
+      };
+    }
+    const expired = this.db.prepare(`SELECT purchase_id as purchaseId, amount, created_at as createdAt
+      FROM expired_orders WHERE reference = ?`).get(reference) as { purchaseId: string; amount: string; createdAt: number } | null;
+    return expired ? { ...expired, signature: null, status: "expired" } : null;
+  }
+
   isPendingOrderExpired(reference: string, now: number) {
     const order = this.db.prepare("SELECT created_at as createdAt FROM pending_orders WHERE reference = ?").get(reference) as { createdAt: number } | null;
-    return Boolean(order && now - order.createdAt > this.pendingOrderTtlSeconds);
+    return Boolean((order && now - order.createdAt > this.pendingOrderTtlSeconds) || this.db.prepare("SELECT 1 FROM expired_orders WHERE reference = ?").get(reference));
   }
 
   deleteExpiredPendingOrders(now: number) {
-    this.db.prepare("DELETE FROM pending_orders WHERE created_at < ?").run(now - this.pendingOrderTtlSeconds - this.pendingOrderGraceSeconds);
+    const cutoff = now - this.pendingOrderTtlSeconds - this.pendingOrderGraceSeconds;
+    const moveExpired = this.db.transaction(() => {
+      this.db.prepare(`INSERT OR IGNORE INTO expired_orders (reference, purchase_id, amount, created_at)
+        SELECT reference, purchase_id, amount, created_at FROM pending_orders WHERE created_at < ?`).run(cutoff);
+      this.db.prepare("DELETE FROM pending_orders WHERE created_at < ?").run(cutoff);
+    });
+    moveExpired();
   }
 
   hasPurchase(purchaseId: string) {
@@ -105,9 +156,14 @@ export class SqlitePurchaseStore implements PurchaseStore {
 
   savePurchaseAndDeletePending(purchase: PurchaseState, reference: string) {
     const transaction = this.db.transaction(() => {
+      const pending = this.db.prepare("SELECT created_at as createdAt FROM pending_orders WHERE reference = ?").get(reference) as { createdAt: number } | null;
       this.db.prepare(`INSERT INTO purchases
-      (purchase_id, signature, customer, merchant, original_amount, outstanding_debt, amount_repaid, due_at, status)
-      VALUES (@purchaseId, @signature, @customer, @merchant, @originalAmount, @outstandingDebt, @amountRepaid, @dueAt, @status)`).run(purchase);
+      (purchase_id, signature, customer, merchant, original_amount, outstanding_debt, amount_repaid, due_at, status, reference, created_at)
+      VALUES (@purchaseId, @signature, @customer, @merchant, @originalAmount, @outstandingDebt, @amountRepaid, @dueAt, @status, @reference, @createdAt)`).run({
+        ...purchase,
+        reference,
+        createdAt: pending?.createdAt ?? null,
+      });
       this.db.prepare("DELETE FROM pending_orders WHERE reference = ?").run(reference);
     });
     transaction();
