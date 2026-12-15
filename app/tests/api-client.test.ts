@@ -10,6 +10,7 @@ import {
 
 import {
   ApiClientError,
+  confirmBackendPurchase,
   createBackendPayment,
   getApiBaseUrl,
   getBackendHealth,
@@ -125,6 +126,56 @@ describe("Backend API client", () => {
     expect(headers.get("Content-Type")).toBe(
       "application/json",
     );
+  });
+
+  it("confirms a purchase using its signature and reference", async () => {
+    const confirmation = {
+      signature: "confirmed-signature",
+      reference: "payment-reference",
+    };
+    const payload = {
+      status: "confirmed",
+      purchaseId: "purchase-123",
+    };
+
+    fetchMock.mockResolvedValueOnce(jsonResponse(payload));
+
+    await expect(
+      confirmBackendPurchase(confirmation),
+    ).resolves.toEqual(payload);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${getApiBaseUrl()}/purchases/confirm`,
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify(confirmation),
+      }),
+    );
+  });
+
+  it("preserves structured purchase confirmation errors", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        {
+          error: {
+            code: "ORDER_MISMATCH",
+            message: "The payment does not match this order.",
+          },
+        },
+        409,
+      ),
+    );
+
+    await expect(
+      confirmBackendPurchase({
+        signature: "confirmed-signature",
+        reference: "payment-reference",
+      }),
+    ).rejects.toMatchObject({
+      name: "ApiClientError",
+      code: "ORDER_MISMATCH",
+      status: 409,
+      message: "The payment does not match this order.",
+    });
   });
 
   it("aborts a request after the 10-second timeout", async () => {

@@ -1,10 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
 import type { FormEvent } from "react";
 
-import { useWallet } from "@solana/wallet-adapter-react";
-import { Keypair } from "@solana/web3.js";
+import {
+  useConnection,
+  useWallet,
+} from "@solana/wallet-adapter-react";
+import {
+  Keypair,
+  PublicKey,
+} from "@solana/web3.js";
 
 import { SolanaPayQRCode } from "../../src/components/SolanaPayQRCode";
 import { ConnectWalletButton } from "../../src/components/ConnectWalletButton";
@@ -15,7 +25,10 @@ import {
   getBackendMerchant,
   getApiErrorMessage,
   formatRawAmount,
+  ApiClientError,
+  confirmBackendPurchase,
 } from "../../src/lib/api/client";
+import { findSignatureByReference } from "../../src/lib/solana-pay/find-reference";
 
 import type {
   BackendMerchantResponse,
@@ -31,6 +44,20 @@ interface PreparedOrder {
   amount: number;
   reference: string;
 }
+
+type ConfirmationState =
+  | { kind: "awaiting"; timedOut?: boolean }
+  | { kind: "confirming" }
+  | {
+      kind: "confirmed";
+      purchaseId: string;
+      signature: string;
+    }
+  | {
+      kind: "error";
+      code: string;
+      message: string;
+    };
 
 export default function BackendMerchantDashboard() {
   const { connected, publicKey } = useWallet();
@@ -98,6 +125,8 @@ function MerchantWorkspace({
 }: {
   walletAddress: string;
 }) {
+  const { connection } = useConnection();
+
   const [merchant, setMerchant] =
     useState<BackendMerchantResponse | null>(null);
 
@@ -108,6 +137,12 @@ function MerchantWorkspace({
   const [amount, setAmount] = useState("");
   const [preparedOrder, setPreparedOrder] =
     useState<PreparedOrder | null>(null);
+  const [qrReadyReference, setQrReadyReference] =
+    useState<string | null>(null);
+  const [confirmationState, setConfirmationState] =
+    useState<ConfirmationState>({ kind: "awaiting" });
+  const [confirmationAttempt, setConfirmationAttempt] =
+    useState(0);
 
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -165,6 +200,86 @@ function MerchantWorkspace({
     };
   }, [refreshVersion]);
 
+  const handleQrReady = useCallback((reference: string) => {
+    setQrReadyReference(reference);
+  }, []);
+
+  useEffect(() => {
+    if (
+      !preparedOrder ||
+      qrReadyReference !== preparedOrder.reference
+    ) {
+      return;
+    }
+
+    const order = preparedOrder;
+    const controller = new AbortController();
+    let active = true;
+
+    setConfirmationState({ kind: "awaiting" });
+
+    async function checkForPayment() {
+      try {
+        const signature = await findSignatureByReference(
+          connection,
+          new PublicKey(order.reference),
+          { signal: controller.signal },
+        );
+
+        if (!active || controller.signal.aborted) {
+          return;
+        }
+
+        if (!signature) {
+          setConfirmationState({
+            kind: "awaiting",
+            timedOut: true,
+          });
+          return;
+        }
+
+        setConfirmationState({ kind: "confirming" });
+        const confirmation = await confirmBackendPurchase({
+          signature,
+          reference: order.reference,
+        });
+
+        if (active) {
+          setConfirmationState({
+            kind: "confirmed",
+            purchaseId: confirmation.purchaseId,
+            signature,
+          });
+        }
+      } catch (error) {
+        if (!active || controller.signal.aborted) {
+          return;
+        }
+
+        setConfirmationState({
+          kind: "error",
+          code:
+            error instanceof ApiClientError
+              ? error.code
+              : "SIGNATURE_LOOKUP_FAILED",
+          message: getApiErrorMessage(error),
+        });
+      }
+    }
+
+    void checkForPayment();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [
+    connection,
+    preparedOrder,
+    qrReadyReference,
+    confirmationAttempt,
+  ]);
+
   function handlePrepareOrder(
     event: FormEvent<HTMLFormElement>
   ) {
@@ -176,6 +291,7 @@ function MerchantWorkspace({
 
     setError("");
     setMessage("");
+    setConfirmationState({ kind: "awaiting" });
 
     const normalizedOrderId = orderId.trim();
     const normalizedDescription = description.trim();
@@ -256,6 +372,8 @@ function MerchantWorkspace({
 
   function resetOrder() {
     setPreparedOrder(null);
+    setQrReadyReference(null);
+    setConfirmationState({ kind: "awaiting" });
     setOrderId("");
     setDescription("");
     setAmount("");
@@ -425,8 +543,19 @@ function MerchantWorkspace({
                 <h2>Prepared order</h2>
 
                 <div className={styles.requestBox}>
-                  <span className={styles.pending}>
-                    Awaiting customer payment
+                  <span
+                    className={
+                      confirmationState.kind === "confirmed"
+                        ? styles.completed
+                        : styles.pending
+                    }
+                    role="status"
+                  >
+                    {confirmationState.kind === "confirming"
+                      ? "Confirming"
+                      : confirmationState.kind === "confirmed"
+                        ? "Confirmed"
+                        : "Awaiting customer payment"}
                   </span>
 
                   <h3>{preparedOrder.orderId}</h3>
@@ -455,6 +584,7 @@ function MerchantWorkspace({
 
                   <SolanaPayQRCode
                     key={preparedOrder.reference}
+                    onReady={handleQrReady}
                     request={{
                       merchantId: MERCHANT_ID,
                       orderId: preparedOrder.orderId,
@@ -463,6 +593,69 @@ function MerchantWorkspace({
                       reference: preparedOrder.reference,
                     }}
                   />
+
+                  {confirmationState.kind === "confirming" && (
+                    <p role="status">
+                      Payment found. Confirming it with the backend...
+                    </p>
+                  )}
+
+                  {confirmationState.kind === "confirmed" && (
+                    <>
+                      <p role="status">
+                        Purchase ID:{" "}
+                        <code>{confirmationState.purchaseId}</code>
+                      </p>
+                      <a
+                        href={
+                          "https://explorer.solana.com/tx/" +
+                          `${confirmationState.signature}?cluster=devnet`
+                        }
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        View transaction on Solana Explorer
+                      </a>
+                    </>
+                  )}
+
+                  {confirmationState.kind === "error" && (
+                    <p className={styles.error} role="alert">
+                      {confirmationState.code}:{" "}
+                      {confirmationState.message}
+                    </p>
+                  )}
+
+                  {confirmationState.kind === "awaiting" &&
+                    confirmationState.timedOut && (
+                      <>
+                        <p role="status">
+                          No confirmed payment was found before the
+                          check timed out.
+                        </p>
+                        <button
+                          type="button"
+                          className={styles.secondaryButton}
+                          onClick={() =>
+                            setConfirmationAttempt((attempt) => attempt + 1)
+                          }
+                        >
+                          Check again
+                        </button>
+                      </>
+                    )}
+
+                  {confirmationState.kind === "error" && (
+                    <button
+                      type="button"
+                      className={styles.secondaryButton}
+                      onClick={() =>
+                        setConfirmationAttempt((attempt) => attempt + 1)
+                      }
+                    >
+                      Check again
+                    </button>
+                  )}
                 </div>
               </section>
 
