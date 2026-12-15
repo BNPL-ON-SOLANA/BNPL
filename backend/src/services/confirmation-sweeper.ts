@@ -51,6 +51,15 @@ export function createConfirmationSweeper(
           logger.error(`Purchase confirmation sweep failed: ${code}`);
         }
       }
+    } catch (error) {
+      const code =
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        typeof error.code === "string"
+          ? error.code
+          : "CONFIRMATION_FAILED";
+      logger.error(`Purchase confirmation sweep failed: ${code}`);
     } finally {
       running = false;
     }

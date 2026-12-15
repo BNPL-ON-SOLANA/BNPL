@@ -7,7 +7,7 @@ import { MockChainReader } from "../src/chain/reader.js";
 import { vi } from "vitest";
 import { loadEnv } from "../src/config/env.js";
 import { RealChainReader } from "../src/chain/reader.js";
-import { accountDiscriminator } from "../src/chain/pda.js";
+import { accountDiscriminator, findPurchasePda } from "../src/chain/pda.js";
 
 const wallet = new PublicKey("11111111111111111111111111111111").toBase58();
 const reference = "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ";
@@ -154,18 +154,54 @@ describe("purchase tracking", () => {
   it("confirms a late order when the chain has its successful transaction", async () => {
     let now = 100;
     const store = new SqlitePurchaseStore(":memory:", 10, 30);
-    const reader = new MockChainReader();
-    vi.spyOn(reader, "findSignatureForReference").mockResolvedValue("late-signature");
-    vi.spyOn(reader, "findPendingOrderReference").mockResolvedValue(reference);
+    const customer = new PublicKey(wallet);
+    const referenceKey = new PublicKey(reference);
+    const programId = new PublicKey("ComputeBudget111111111111111111111111111111");
+    const purchaseId = Buffer.from("00".repeat(16), "hex");
+    const purchaseData = Buffer.concat([
+      Buffer.from(accountDiscriminator("PurchaseRecord")),
+      customer.toBuffer(),
+      customer.toBuffer(),
+      purchaseId,
+      Buffer.from("3200000000000000", "hex"),
+      Buffer.from("3200000000000000", "hex"),
+      Buffer.alloc(8),
+      Buffer.from("e803000000000000", "hex"),
+      Buffer.from([0, 1]),
+    ]);
+    const connection = {
+      getSignaturesForAddress: vi.fn().mockResolvedValue([
+        { signature: "late-signature", err: null },
+      ]),
+      getParsedTransaction: vi.fn().mockResolvedValue({
+        meta: { err: null },
+        transaction: {
+          message: {
+            accountKeys: [customer, referenceKey].map((pubkey) => ({ pubkey })),
+            instructions: [{ programId }],
+          },
+        },
+      }),
+      getAccountInfo: vi.fn().mockResolvedValue({ data: purchaseData }),
+    };
+    const reader = new RealChainReader(connection as any, programId, customer);
     const app = createApp({
       store,
       chainReader: reader,
       chainMode: "real",
+      programId,
       clock: () => now,
       pendingOrderTtlSeconds: 10,
       pendingOrderGraceSeconds: 30,
     });
-    store.savePendingOrder({ reference, purchaseId: "00".repeat(16), amount: "50", merchant: wallet, customer: wallet, createdAt: 100 });
+    store.savePendingOrder({
+      reference,
+      purchaseId: purchaseId.toString("hex"),
+      amount: "50",
+      merchant: wallet,
+      customer: wallet,
+      createdAt: 100,
+    });
     now = 111;
 
     const result = await request(app).post("/purchases/confirm")
@@ -174,8 +210,11 @@ describe("purchase tracking", () => {
     expect(result.status).toBe(201);
     expect(result.body).toMatchObject({
       status: "confirmed",
-      purchaseId: expect.any(String),
+      purchaseId: purchaseId.toString("hex"),
     });
+    expect(connection.getAccountInfo).toHaveBeenCalledWith(
+      findPurchasePda(customer, purchaseId, programId),
+    );
   });
 
   it("returns 410 for a late order without a successful on chain transaction", async () => {

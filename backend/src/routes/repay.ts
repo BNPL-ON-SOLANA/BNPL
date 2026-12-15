@@ -8,7 +8,7 @@ import { MockChainReader } from "../chain/reader.js";
 import type { BackendOptions } from "../config/options.js";
 
 const bodySchema = z.object({ account: z.string().min(1) }).strict();
-const querySchema = z.object({ amount: z.coerce.bigint().positive() });
+const querySchema = z.object({ amount: z.string().regex(/^\d+$/) });
 
 function publicKey(value: string, field: string) {
   try {
@@ -48,12 +48,19 @@ export function createRepayRouter(options: BackendOptions = {}) {
       }
 
       const customer = publicKey(body.data.account, "account");
+      const amount = BigInt(query.data.amount);
+      if (amount <= BigInt(0)) {
+        throw new ApiError(400, "INVALID_REQUEST", "amount must be positive");
+      }
       const purchaseId = Buffer.from(purchaseIdHex, "hex");
       const purchase = await reader.findPurchaseRecord(customer, purchaseId);
       if (!purchase || purchase.customer !== customer.toBase58()) {
         throw new ApiError(404, "PURCHASE_NOT_FOUND", "Purchase record does not exist for this customer");
       }
-      if (query.data.amount > purchase.outstanding_debt) {
+      if (purchase.status === "Repaid") {
+        throw new ApiError(422, "PURCHASE_NOT_OUTSTANDING", "Purchase has no outstanding debt");
+      }
+      if (amount > purchase.outstanding_debt) {
         throw new ApiError(422, "REPAY_EXCEEDS_DEBT", "Repayment amount exceeds the outstanding debt");
       }
 
@@ -64,7 +71,7 @@ export function createRepayRouter(options: BackendOptions = {}) {
       const built = buildRepayPurchase({
         customer,
         settlementMint,
-        amount: query.data.amount,
+        amount,
         purchaseId,
         recentBlockhash,
         programId,
