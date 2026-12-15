@@ -7,6 +7,7 @@ import type { ChainReader } from "../chain/reader.js";
 import { MockChainReader } from "../chain/reader.js";
 import type { BackendOptions, ChainMode } from "../config/options.js";
 import { SqlitePurchaseStore } from "../services/purchase-store.js";
+import { confirmOrder } from "../services/confirm-order.js";
 
 const confirmSchema = z.object({
   signature: z.string().min(1),
@@ -30,21 +31,13 @@ export function createPurchaseRouter(options: BackendOptions = {}) {
       if (!parsed.data.reference) throw new ApiError(400, "REFERENCE_REQUIRED", "reference is required to identify the pending order");
       const now = clock();
       const reference = wallet(parsed.data.reference, "reference");
-      const liveOrder = store.getPendingOrder(reference, now);
-      if (!liveOrder) {
-        if (store.isPendingOrderExpired(reference, now)) throw new ApiError(410, "ORDER_EXPIRED", "Pending order has expired");
-        throw new ApiError(404, "ORDER_NOT_FOUND", "No pending order exists for this reference");
-      }
-      const resolvedReference = chainMode === "mock"
-        ? reference
-        : await reader.findPendingOrderReference(parsed.data.signature, [liveOrder]);
-      if (resolvedReference !== reference) throw new ApiError(404, "ORDER_NOT_FOUND", "No pending order exists for this reference");
-      const order = liveOrder;
-      if (store.hasPurchase(order.purchaseId)) throw new ApiError(409, "DUPLICATE_PURCHASE_ID", "Purchase ID was already confirmed");
-      if (store.hasSignature(parsed.data.signature)) throw new ApiError(409, "DUPLICATE_SIGNATURE", "This transaction signature was already used");
-      const purchase = await reader.confirmPurchase(parsed.data.signature, order);
-      store.savePurchaseAndDeletePending(purchase, order.reference);
-      response.status(201).json({ status: "confirmed", purchaseId: purchase.purchaseId });
+      const result = await confirmOrder(reference, parsed.data.signature, {
+        store,
+        reader,
+        chainMode,
+        now,
+      });
+      response.status(201).json(result);
     } catch (error) { next(error); }
   });
   router.get("/customers/:wallet/credit", async (request, response, next) => {

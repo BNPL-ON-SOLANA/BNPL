@@ -1,6 +1,6 @@
 import { PublicKey } from "@solana/web3.js";
 import { describe, expect, it, vi } from "vitest";
-import { RealChainReader } from "../src/chain/reader.js";
+import { MockChainReader, RealChainReader } from "../src/chain/reader.js";
 import { ApiError } from "../src/errors/api-error.js";
 import type { PendingOrder } from "../src/services/purchase-store.js";
 import { accountDiscriminator, findPurchasePda } from "../src/chain/pda.js";
@@ -38,6 +38,39 @@ describe("real chain reader errors", () => {
     const connection = { getParsedTransaction: vi.fn().mockRejectedValue(new Error("network")) } as any;
     const reader = new RealChainReader(connection, program, customer);
     expect(await errorCode(() => reader.findPendingOrderReference("sig", [order]))).toBe("RPC_ERROR");
+  });
+
+  it("finds the first successful signature for a payment reference", async () => {
+    const connection = {
+      getSignaturesForAddress: vi.fn().mockResolvedValue([
+        { signature: "failed", err: { InstructionError: [0, "failed"] } },
+        { signature: "successful", err: null },
+      ]),
+    } as any;
+    const reader = new RealChainReader(connection, program, customer);
+
+    await expect(reader.findSignatureForReference(reference))
+      .resolves.toBe("successful");
+    expect(connection.getSignaturesForAddress).toHaveBeenCalledWith(
+      reference,
+      { limit: 1 },
+      "confirmed",
+    );
+  });
+
+  it("returns null when the reference has no successful signature", async () => {
+    const connection = {
+      getSignaturesForAddress: vi.fn().mockResolvedValue([
+        { signature: "failed", err: { InstructionError: [0, "failed"] } },
+      ]),
+    } as any;
+    const reader = new RealChainReader(connection, program, customer);
+    await expect(reader.findSignatureForReference(reference)).resolves.toBeNull();
+  });
+
+  it("returns null for mock signature lookup", async () => {
+    await expect(new MockChainReader().findSignatureForReference(reference))
+      .resolves.toBeNull();
   });
 
   it("rejects a missing reference and mismatched fee payer", async () => {

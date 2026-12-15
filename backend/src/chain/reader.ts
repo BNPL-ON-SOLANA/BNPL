@@ -11,6 +11,7 @@ export interface ChainReader {
   getMerchantAccount(merchant: PublicKey): Promise<MerchantAccount | null>;
   confirmPurchase(signature: string, order: PendingOrder): Promise<PurchaseState>;
   findPendingOrderReference(signature: string, orders: PendingOrder[]): Promise<string | null>;
+  findSignatureForReference(reference: PublicKey): Promise<string | null>;
 }
 
 export class MockChainReader implements ChainReader {
@@ -39,6 +40,7 @@ export class MockChainReader implements ChainReader {
     return { purchaseId: order.purchaseId, signature: _signature, customer: order.customer, merchant: order.merchant, originalAmount: order.amount, outstandingDebt: order.amount, amountRepaid: "0", dueAt: String(order.createdAt + 30 * 24 * 60 * 60), status: "Outstanding" };
   }
   async findPendingOrderReference(_signature: string, _orders: PendingOrder[]) { return null; }
+  async findSignatureForReference(_reference: PublicKey) { return null; }
 }
 
 export class RealChainReader implements ChainReader {
@@ -88,6 +90,18 @@ export class RealChainReader implements ChainReader {
     if (!order) throw new ApiError(422, "REFERENCE_MISSING", "Transaction does not contain a pending order reference");
     if (accountKeys[0] !== order.customer) throw new ApiError(422, "SIGNER_MISMATCH", "Transaction fee payer does not match the customer");
     return order.reference;
+  }
+  async findSignatureForReference(reference: PublicKey) {
+    try {
+      const signatures = await this.connection.getSignaturesForAddress(
+        reference,
+        { limit: 1 },
+        "confirmed",
+      );
+      return signatures.find(({ err }) => err === null)?.signature ?? null;
+    } catch {
+      throw new ApiError(502, "RPC_ERROR", "Unable to look up payment reference on RPC");
+    }
   }
   private async getValidTransaction(signature: string) {
     let transaction;
