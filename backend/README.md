@@ -40,9 +40,15 @@ The credit check is advisory only. The on chain program is final.
 
 `POST /purchases/confirm` records a confirmed purchase.
 
+`GET /orders/:reference` returns `pending`, `confirmed`, or `expired` for a payment reference.
+
 `GET /customers/:wallet/credit` returns credit data.
 
-`GET /customers/:wallet/purchases` returns purchase history.
+`GET /customers/:wallet/purchases` returns purchase history. Real mode reads purchase records from chain. A known transaction signature is included from the local database.
+
+`GET /repay/:purchaseId` returns the repayment label and icon.
+
+`POST /repay/:purchaseId?amount=...` takes the customer account in the body and returns an unsigned repayment transaction. Mock mode returns `REPAY_REAL_MODE_ONLY`.
 
 ## Environment
 
@@ -50,7 +56,7 @@ The required names are `RPC_URL`, `PROGRAM_ID`, `POOL_ADDRESS`, `SETTLEMENT_MINT
 
 `MERCHANT_WALLET` is also required when `CHAIN_MODE=real`.
 
-The optional names are `PORT`, `DATABASE_PATH`, `ORDER_TTL_SECONDS`, and `PENDING_ORDER_GRACE_SECONDS`.
+The optional names are `PORT`, `DATABASE_PATH`, `ORDER_TTL_SECONDS`, `PENDING_ORDER_GRACE_SECONDS`, and `CONFIRM_SWEEP_SECONDS`.
 
 The database path defaults to `./data/bnpl.sqlite`. The server creates its parent folder on startup. Mount persistent storage at that folder when hosting the backend.
 
@@ -58,9 +64,15 @@ The order TTL defaults to 900 seconds. `PENDING_ORDER_TTL_SECONDS` remains suppo
 
 The pending order grace period defaults to 3600 seconds.
 
-Mock mode uses fake chain responses and a fixed placeholder blockhash.
+`CONFIRM_SWEEP_SECONDS` defaults to 15 seconds. In real mode, a background sweeper checks pending references within the order TTL plus grace period and confirms matching successful transactions. It runs only in the server process, does not start in tests, and stops when the server shuts down.
+
+After its TTL, an order can still be confirmed during the grace period when a successful chain transaction contains its reference and the matching purchase record exists. Without that chain evidence, confirmation returns `ORDER_EXPIRED`.
+
+Mock mode uses fake chain responses and a fixed placeholder blockhash. It does not start the confirmation sweeper.
 
 Real mode uses devnet RPC for account reads, transaction checks, blockhashes, and unsigned transaction construction.
+
+Real mode customer purchase history is read from the program accounts using the PurchaseRecord discriminator and the customer at account offset 8. Repayment requests are unsigned and require the connected customer wallet to simulate, approve, sign, and send the transaction.
 
 For real mode, set the program ID, pool address, settlement mint, merchant wallet, and devnet RPC URL. Then run `npm run dev`.
 
@@ -78,7 +90,7 @@ The vault is the associated token account of the pool PDA for the settlement min
 
 Mock mode uses a demo merchant, fake chain accounts, a fake blockhash, and a local SQLite store.
 
-The real chain reader waits for Laolu's published IDL.
+The real chain reader decodes the account layouts represented in the checked program contract.
 
 The program contract is in `src/chain/contract.ts`.
 
