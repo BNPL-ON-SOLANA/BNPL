@@ -11,7 +11,11 @@
  */
 
 import { useEffect, useState } from "react";
-import { useWallet } from "@solana/wallet-adapter-react";
+import {
+  useConnection,
+  useWallet,
+} from "@solana/wallet-adapter-react";
+import { Transaction } from "@solana/web3.js";
 
 import {
   ConnectWalletButton,
@@ -20,12 +24,14 @@ import {
 import {
   getBackendCustomerCredit,
   getBackendCustomerPurchases,
+  createBackendRepayRequest,
   calculateAvailableCredit,
   calculateCreditUtilization,
   formatRawAmount,
   formatBackendDate,
   getApiErrorMessage,
 } from "../../src/lib/api/client";
+import { calculateOutstandingDebt } from "../../src/lib/customer/purchases";
 
 import type {
   BackendCreditResponse,
@@ -188,11 +194,7 @@ function CustomerAccountView({
     : 0;
 
   const outstandingDebt = data
-    ? data.purchases.reduce(
-        (total, purchase) =>
-          total + BigInt(purchase.outstandingDebt),
-        BigInt(0),
-      ).toString()
+    ? calculateOutstandingDebt(data.purchases)
     : "0";
 
   return (
@@ -290,10 +292,9 @@ function CustomerAccountView({
 
           {data.credit.usedCredit !== outstandingDebt && (
             <div className="customer-notice">
-              Backend used credit and outstanding
-              purchase debt differ. These values are
-              displayed separately and have not been
-              reconciled.
+              Chain used credit and purchase debt do not
+              currently match. Check the latest purchase
+              accounts before initiating a repayment.
             </div>
           )}
 
@@ -353,35 +354,16 @@ function CustomerAccountView({
                   <PurchaseCard
                     key={purchase.purchaseId}
                     purchase={purchase}
+                    walletAddress={walletAddress}
+                    onRepaymentComplete={() =>
+                      setRefreshVersion((value) => value + 1)
+                    }
                   />
                 ))}
               </div>
             )}
           </section>
 
-          <section className="customer-panel">
-            <h2>Repayments</h2>
-
-            <div className="customer-notice">
-              Backend repayment functionality is
-              not available yet. Purchase balances
-              and due dates are read-only.
-            </div>
-
-            <button
-              type="button"
-              className="customer-button customer-button-primary"
-              disabled
-            >
-              Backend repayment unavailable
-            </button>
-
-            <p className="customer-muted">
-              Switch to Local mock mode to demonstrate
-              the simulated installment repayment flow.
-              Mock repayments do not change backend data.
-            </p>
-          </section>
         </>
       )}
     </>
@@ -390,9 +372,75 @@ function CustomerAccountView({
 
 function PurchaseCard({
   purchase,
+  walletAddress,
+  onRepaymentComplete,
 }: {
   purchase: BackendPurchase;
+  walletAddress: string;
+  onRepaymentComplete: () => void;
 }) {
+  const { connection } = useConnection();
+  const { sendTransaction } = useWallet();
+  const [repaymentAmount, setRepaymentAmount] = useState(
+    purchase.outstandingDebt,
+  );
+  const [repaying, setRepaying] = useState(false);
+  const [repaymentError, setRepaymentError] = useState("");
+
+  async function handleRepay() {
+    setRepaying(true);
+    setRepaymentError("");
+
+    try {
+      const request = await createBackendRepayRequest(
+        purchase.purchaseId,
+        walletAddress,
+        repaymentAmount,
+      );
+      const transaction = Transaction.from(
+        Uint8Array.from(
+          atob(request.transaction),
+          (character) => character.charCodeAt(0),
+        ),
+      );
+      if (transaction.feePayer?.toBase58() !== walletAddress) {
+        throw new Error("Repayment transaction has an unexpected wallet fee payer.");
+      }
+
+      const simulation = await connection.simulateTransaction(
+        transaction,
+        undefined,
+        false,
+      );
+      if (simulation.value.err) {
+        throw new Error(
+          simulation.value.logs?.join("\n") ||
+            "The repayment transaction did not pass simulation.",
+        );
+      }
+
+      const signature = await sendTransaction(transaction, connection);
+      const confirmation = await connection.confirmTransaction(
+        signature,
+        "confirmed",
+      );
+      if (confirmation.value.err) {
+        throw new Error("The repayment transaction failed on chain.");
+      }
+
+      setRepaymentAmount(purchase.outstandingDebt);
+      onRepaymentComplete();
+    } catch (error) {
+      setRepaymentError(getApiErrorMessage(error));
+    } finally {
+      setRepaying(false);
+    }
+  }
+
+  const canRepay =
+    purchase.status === "Outstanding" ||
+    purchase.status === "Overdue";
+
   return (
     <article
       className="customer-panel"
@@ -441,6 +489,38 @@ function PurchaseCard({
         <strong>Due date: </strong>
         {formatBackendDate(purchase.dueAt)}
       </p>
+
+      {canRepay && (
+        <div className="customer-form">
+          <label htmlFor={`repayment-${purchase.purchaseId}`}>
+            Repayment amount in raw units
+          </label>
+          <input
+            id={`repayment-${purchase.purchaseId}`}
+            type="number"
+            min="1"
+            max={purchase.outstandingDebt}
+            step="1"
+            inputMode="numeric"
+            value={repaymentAmount}
+            onChange={(event) => setRepaymentAmount(event.target.value)}
+            disabled={repaying}
+          />
+          <button
+            type="button"
+            className="customer-button customer-button-primary"
+            disabled={repaying || !repaymentAmount}
+            onClick={() => void handleRepay()}
+          >
+            {repaying ? "Repayment in progress..." : "Repay"}
+          </button>
+          {repaymentError && (
+            <p className="customer-error" role="alert">
+              {repaymentError}
+            </p>
+          )}
+        </div>
+      )}
 
       <details>
         <summary>Backend confirmation details</summary>

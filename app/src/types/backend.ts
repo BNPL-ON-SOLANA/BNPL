@@ -85,3 +85,8 @@ export interface BackendOrderStatusResponse {
   amount: string;
   createdAt: number;
 }
+
+export interface BackendRepayResponse {
+  transaction: string;
+  message: string;
+}
