@@ -14,6 +14,8 @@ import type {
   BackendPaymentResponse,
   BackendConfirmationRequest,
   BackendConfirmationResponse,
+  BackendOrderStatusResponse,
+  BackendRepayResponse,
 } from "../../types/backend";
 
 function resolveApiBaseUrl(): string {
@@ -254,6 +256,48 @@ export async function getBackendCustomerPurchases(
 ): Promise<BackendPurchasesResponse> {
   return request<BackendPurchasesResponse>(
     `/customers/${encodeURIComponent(walletAddress)}/purchases`,
+  );
+}
+
+export async function getBackendOrderStatus(
+  reference: string,
+): Promise<BackendOrderStatusResponse> {
+  return request<BackendOrderStatusResponse>(
+    `/orders/${encodeURIComponent(reference)}`,
+  );
+}
+
+export async function createBackendRepayRequest(
+  purchaseId: string,
+  account: string,
+  amount: string,
+): Promise<BackendRepayResponse> {
+  if (!/^[0-9a-fA-F]{32}$/.test(purchaseId)) {
+    throw new ApiClientError(
+      "Purchase ID must be 16 bytes encoded as hexadecimal.",
+      "INVALID_PURCHASE_ID",
+      400,
+    );
+  }
+  if (
+    !account.trim() ||
+    !/^\d+$/.test(amount) ||
+    BigInt(amount) <= BigInt(0)
+  ) {
+    throw new ApiClientError(
+      "A wallet address and positive repayment amount are required.",
+      "INVALID_REPAYMENT",
+      400,
+    );
+  }
+
+  const query = new URLSearchParams({ amount });
+  return request<BackendRepayResponse>(
+    `/repay/${encodeURIComponent(purchaseId)}?${query.toString()}`,
+    {
+      method: "POST",
+      body: JSON.stringify({ account }),
+    },
   );
 }
 

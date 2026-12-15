@@ -32,7 +32,7 @@ export interface BackendCreditResponse {
 
 export interface BackendPurchase {
   purchaseId: string;
-  signature: string;
+  signature: string | null;
   customer: string;
   merchant: string;
   originalAmount: string;
@@ -76,4 +76,17 @@ export interface BackendConfirmationRequest {
 export interface BackendConfirmationResponse {
   status: string;
   purchaseId: string;
+}
+
+export interface BackendOrderStatusResponse {
+  status: "pending" | "confirmed" | "expired";
+  purchaseId: string;
+  signature: string | null;
+  amount: string;
+  createdAt: number;
+}
+
+export interface BackendRepayResponse {
+  transaction: string;
+  message: string;
 }

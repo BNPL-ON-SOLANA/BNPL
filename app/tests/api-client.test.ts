@@ -11,7 +11,9 @@ import {
 import {
   ApiClientError,
   confirmBackendPurchase,
+  createBackendRepayRequest,
   createBackendPayment,
+  getBackendOrderStatus,
   getApiBaseUrl,
   getBackendHealth,
   getBackendMerchant,
@@ -150,6 +152,74 @@ describe("Backend API client", () => {
         body: JSON.stringify(confirmation),
       }),
     );
+  });
+
+  it("fetches order status using its payment reference", async () => {
+    const payload = {
+      status: "confirmed",
+      purchaseId: "purchase-123",
+      signature: "chain-signature",
+      amount: "50",
+      createdAt: 100,
+    };
+    fetchMock.mockResolvedValueOnce(jsonResponse(payload));
+
+    await expect(getBackendOrderStatus("payment reference"))
+      .resolves.toEqual(payload);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${getApiBaseUrl()}/orders/payment%20reference`,
+      expect.objectContaining({ cache: "no-store" }),
+    );
+  });
+
+  it("requests a repayment transaction for the connected customer", async () => {
+    const repayment = {
+      purchaseId: "12".repeat(16),
+      account: "customer-wallet",
+      amount: "20",
+    };
+    const payload = {
+      transaction: "unsigned-transaction",
+      message: "Review and sign this repayment in your wallet",
+    };
+    fetchMock.mockResolvedValueOnce(jsonResponse(payload));
+
+    await expect(
+      createBackendRepayRequest(
+        repayment.purchaseId,
+        repayment.account,
+        repayment.amount,
+      ),
+    ).resolves.toEqual(payload);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${getApiBaseUrl()}/repay/${repayment.purchaseId}?amount=20`,
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ account: repayment.account }),
+      }),
+    );
+  });
+
+  it("preserves repayment backend errors", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        error: {
+          code: "REPAY_EXCEEDS_DEBT",
+          message: "Repayment amount exceeds the outstanding debt",
+        },
+      }, 422),
+    );
+
+    await expect(
+      createBackendRepayRequest(
+        "12".repeat(16),
+        "customer-wallet",
+        "100",
+      ),
+    ).rejects.toMatchObject({
+      code: "REPAY_EXCEEDS_DEBT",
+      status: 422,
+    });
   });
 
   it("preserves structured purchase confirmation errors", async () => {

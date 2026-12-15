@@ -7,6 +7,7 @@ describe("environment defaults", () => {
     expect(env.DATABASE_PATH).toBe("./data/bnpl.sqlite");
     expect(env.ICON_URL).toBe("https://example.com/icon.png");
     expect(env.ORDER_TTL_SECONDS).toBe(900);
+    expect(env.CONFIRM_SWEEP_SECONDS).toBe(15);
   });
 
   it("uses ICON_URL when configured", () => {

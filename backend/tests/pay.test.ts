@@ -84,4 +84,81 @@ describe("Solana Pay request", () => {
     expect(body).not.toContain(backendSignature);
     expect(response.body.transaction).toBeTypeOf("string");
   });
+
+  it("returns repayment label and icon", async () => {
+    const response = await request(createApp({ iconUrl: "https://merchant.example/icon.png" }))
+      .get(`/repay/${"12".repeat(16)}`);
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      label: "Repay BNPL purchase",
+      icon: "https://merchant.example/icon.png",
+    });
+  });
+
+  it("returns 501 for repayment requests in mock mode", async () => {
+    const response = await request(createApp())
+      .post(`/repay/${"12".repeat(16)}?amount=10`)
+      .send({ account });
+    expect(response.status).toBe(501);
+    expect(response.body.error.code).toBe("REPAY_REAL_MODE_ONLY");
+  });
+
+  it("builds an unsigned repayment transaction in real mode", async () => {
+    const reader = new MockChainReader();
+    vi.spyOn(reader, "findPurchaseRecord").mockResolvedValue({
+      customer: account,
+      merchant: account,
+      purchase_id: Buffer.from("12".repeat(16), "hex"),
+      original_amount: 50n,
+      outstanding_debt: 30n,
+      amount_repaid: 20n,
+      due_at: 1000n,
+      status: "Outstanding",
+      bump: 1,
+    });
+    const response = await request(createApp({
+      chainMode: "real",
+      chainReader: reader,
+      connection: { getLatestBlockhash: async () => ({ blockhash: account }) } as any,
+    })).post(`/repay/${"12".repeat(16)}?amount=20`).send({ account });
+
+    expect(response.status).toBe(200);
+    expect(response.body.message).toContain("sign");
+    const transaction = (await import("@solana/web3.js")).Transaction.from(
+      Buffer.from(response.body.transaction, "base64"),
+    );
+    expect(transaction.signatures.every(({ signature }) => signature === null)).toBe(true);
+  });
+
+  it("rejects repayments above the outstanding debt", async () => {
+    const reader = new MockChainReader();
+    vi.spyOn(reader, "findPurchaseRecord").mockResolvedValue({
+      customer: account,
+      merchant: account,
+      purchase_id: Buffer.from("12".repeat(16), "hex"),
+      original_amount: 50n,
+      outstanding_debt: 30n,
+      amount_repaid: 20n,
+      due_at: 1000n,
+      status: "Outstanding",
+      bump: 1,
+    });
+    const response = await request(createApp({
+      chainMode: "real",
+      chainReader: reader,
+    })).post(`/repay/${"12".repeat(16)}?amount=31`).send({ account });
+
+    expect(response.status).toBe(422);
+    expect(response.body.error.code).toBe("REPAY_EXCEEDS_DEBT");
+  });
+
+  it("returns 404 for an unknown repayment purchase", async () => {
+    const response = await request(createApp({
+      chainMode: "real",
+      connection: { getLatestBlockhash: async () => ({ blockhash: account }) } as any,
+    })).post(`/repay/${"12".repeat(16)}?amount=10`).send({ account });
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe("PURCHASE_NOT_FOUND");
+  });
 });

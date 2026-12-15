@@ -1,8 +1,8 @@
 import { Connection, PublicKey } from "@solana/web3.js";
-import type { CustomerCreditAccount, MerchantAccount, PoolConfig } from "./contract.js";
+import type { CustomerCreditAccount, MerchantAccount, PoolConfig, PurchaseRecord } from "./contract.js";
 import type { PendingOrder, PurchaseState } from "../services/purchase-store.js";
 import { ApiError } from "../errors/api-error.js";
-import { decodeCustomerCreditAccount, decodeMerchantAccount, decodePoolConfig, decodePurchaseRecord, findCreditPda, findMerchantPda, findPoolPda, findPurchasePda } from "./pda.js";
+import { accountDiscriminator, decodeCustomerCreditAccount, decodeMerchantAccount, decodePoolConfig, decodePurchaseRecord, findCreditPda, findMerchantPda, findPoolPda, findPurchasePda } from "./pda.js";
 
 export interface ChainReader {
   getVaultBalance(): Promise<bigint>;
@@ -11,6 +11,9 @@ export interface ChainReader {
   getMerchantAccount(merchant: PublicKey): Promise<MerchantAccount | null>;
   confirmPurchase(signature: string, order: PendingOrder): Promise<PurchaseState>;
   findPendingOrderReference(signature: string, orders: PendingOrder[]): Promise<string | null>;
+  findSignatureForReference(reference: PublicKey): Promise<string | null>;
+  listPurchaseRecords(customer: PublicKey): Promise<PurchaseRecord[]>;
+  findPurchaseRecord(customer: PublicKey, purchaseId: Uint8Array): Promise<PurchaseRecord | null>;
 }
 
 export class MockChainReader implements ChainReader {
@@ -38,7 +41,10 @@ export class MockChainReader implements ChainReader {
     this.usedCreditByCustomer.set(customer, (this.usedCreditByCustomer.get(customer) ?? this.credit?.used_credit ?? 0n) + BigInt(order.amount));
     return { purchaseId: order.purchaseId, signature: _signature, customer: order.customer, merchant: order.merchant, originalAmount: order.amount, outstandingDebt: order.amount, amountRepaid: "0", dueAt: String(order.createdAt + 30 * 24 * 60 * 60), status: "Outstanding" };
   }
-  async findPendingOrderReference(_signature: string, _orders: PendingOrder[]) { return null; }
+  async findPendingOrderReference(_signature: string, _orders: PendingOrder[]): Promise<string | null> { return null; }
+  async findSignatureForReference(_reference: PublicKey): Promise<string | null> { return null; }
+  async listPurchaseRecords(_customer: PublicKey): Promise<PurchaseRecord[]> { return []; }
+  async findPurchaseRecord(_customer: PublicKey, _purchaseId: Uint8Array): Promise<PurchaseRecord | null> { return null; }
 }
 
 export class RealChainReader implements ChainReader {
@@ -70,6 +76,10 @@ export class RealChainReader implements ChainReader {
     if (!info) throw new ApiError(404, "PURCHASE_NOT_FOUND", "Purchase record does not exist");
     return decodePurchaseRecord(info);
   }
+  async findPurchaseRecord(customer: PublicKey, purchaseId: Uint8Array) {
+    const info = await this.getAccountInfo(findPurchasePda(customer, purchaseId, this.programId));
+    return info ? decodePurchaseRecord(info) : null;
+  }
   async confirmPurchase(signature: string, order: PendingOrder): Promise<PurchaseState> {
     const transaction = await this.getValidTransaction(signature);
     const accountKeys = transaction.transaction.message.accountKeys.map((account) => account.pubkey.toBase58());
@@ -88,6 +98,49 @@ export class RealChainReader implements ChainReader {
     if (!order) throw new ApiError(422, "REFERENCE_MISSING", "Transaction does not contain a pending order reference");
     if (accountKeys[0] !== order.customer) throw new ApiError(422, "SIGNER_MISMATCH", "Transaction fee payer does not match the customer");
     return order.reference;
+  }
+  async findSignatureForReference(reference: PublicKey) {
+    try {
+      const signatures = await this.connection.getSignaturesForAddress(
+        reference,
+        { limit: 1 },
+        "confirmed",
+      );
+      return signatures.find(({ err }) => err === null)?.signature ?? null;
+    } catch {
+      throw new ApiError(502, "RPC_ERROR", "Unable to look up payment reference on RPC");
+    }
+  }
+  async listPurchaseRecords(customer: PublicKey) {
+    let accounts;
+    try {
+      accounts = await this.connection.getProgramAccounts(this.programId, {
+        commitment: "confirmed",
+        filters: [
+          {
+            memcmp: {
+              offset: 0,
+              bytes: Buffer.from(accountDiscriminator("PurchaseRecord")).toString("base64"),
+              encoding: "base64",
+            },
+          },
+          { memcmp: { offset: 8, bytes: customer.toBase58() } },
+        ],
+      });
+    } catch {
+      throw new ApiError(502, "RPC_ERROR", "Unable to list customer purchases from RPC");
+    }
+
+    return accounts.map(({ account }) => {
+      const data = Buffer.isBuffer(account.data)
+        ? account.data
+        : Buffer.from(account.data[0], "base64");
+      const record = decodePurchaseRecord(data);
+      if (record.customer !== customer.toBase58()) {
+        throw new ApiError(502, "INVALID_ACCOUNT_DATA", "Purchase account does not match the requested customer");
+      }
+      return record;
+    });
   }
   private async getValidTransaction(signature: string) {
     let transaction;

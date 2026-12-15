@@ -7,6 +7,7 @@ import type { ChainReader } from "../chain/reader.js";
 import { MockChainReader } from "../chain/reader.js";
 import type { BackendOptions, ChainMode } from "../config/options.js";
 import { SqlitePurchaseStore } from "../services/purchase-store.js";
+import { confirmOrder } from "../services/confirm-order.js";
 
 const confirmSchema = z.object({
   signature: z.string().min(1),
@@ -30,21 +31,21 @@ export function createPurchaseRouter(options: BackendOptions = {}) {
       if (!parsed.data.reference) throw new ApiError(400, "REFERENCE_REQUIRED", "reference is required to identify the pending order");
       const now = clock();
       const reference = wallet(parsed.data.reference, "reference");
-      const liveOrder = store.getPendingOrder(reference, now);
-      if (!liveOrder) {
-        if (store.isPendingOrderExpired(reference, now)) throw new ApiError(410, "ORDER_EXPIRED", "Pending order has expired");
-        throw new ApiError(404, "ORDER_NOT_FOUND", "No pending order exists for this reference");
-      }
-      const resolvedReference = chainMode === "mock"
-        ? reference
-        : await reader.findPendingOrderReference(parsed.data.signature, [liveOrder]);
-      if (resolvedReference !== reference) throw new ApiError(404, "ORDER_NOT_FOUND", "No pending order exists for this reference");
-      const order = liveOrder;
-      if (store.hasPurchase(order.purchaseId)) throw new ApiError(409, "DUPLICATE_PURCHASE_ID", "Purchase ID was already confirmed");
-      if (store.hasSignature(parsed.data.signature)) throw new ApiError(409, "DUPLICATE_SIGNATURE", "This transaction signature was already used");
-      const purchase = await reader.confirmPurchase(parsed.data.signature, order);
-      store.savePurchaseAndDeletePending(purchase, order.reference);
-      response.status(201).json({ status: "confirmed", purchaseId: purchase.purchaseId });
+      const result = await confirmOrder(reference, parsed.data.signature, {
+        store,
+        reader,
+        chainMode,
+        now,
+      });
+      response.status(201).json(result);
+    } catch (error) { next(error); }
+  });
+  router.get("/orders/:reference", (request, response, next) => {
+    try {
+      const reference = wallet(request.params.reference, "reference");
+      const order = store.getOrderStatus(reference, clock());
+      if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "No order exists for this reference");
+      response.json(order);
     } catch (error) { next(error); }
   });
   router.get("/customers/:wallet/credit", async (request, response, next) => {
@@ -55,8 +56,35 @@ export function createPurchaseRouter(options: BackendOptions = {}) {
       response.json({ creditLimit: account.credit_limit.toString(), usedCredit: account.used_credit.toString() });
     } catch (error) { next(error); }
   });
-  router.get("/customers/:wallet/purchases", (request, response, next) => {
-    try { const customer = wallet(request.params.wallet, "wallet"); response.json({ purchases: store.listPurchases(customer) }); } catch (error) { next(error); }
+  router.get("/customers/:wallet/purchases", async (request, response, next) => {
+    try {
+      const customer = wallet(request.params.wallet, "wallet");
+      if (chainMode === "mock") {
+        response.json({ purchases: store.listPurchases(customer) });
+        return;
+      }
+
+      const signatures = new Map(
+        store.listPurchases(customer).map((purchase) => [purchase.purchaseId, purchase.signature]),
+      );
+      const records = await reader.listPurchaseRecords(new PublicKey(customer));
+      response.json({
+        purchases: records.map((record) => {
+          const purchaseId = Buffer.from(record.purchase_id).toString("hex");
+          return {
+            purchaseId,
+            signature: signatures.get(purchaseId) ?? null,
+            customer: record.customer,
+            merchant: record.merchant,
+            originalAmount: record.original_amount.toString(),
+            outstandingDebt: record.outstanding_debt.toString(),
+            amountRepaid: record.amount_repaid.toString(),
+            dueAt: record.due_at.toString(),
+            status: record.status,
+          };
+        }),
+      });
+    } catch (error) { next(error); }
   });
   return router;
 }
