@@ -14,6 +14,7 @@ import type {
   BackendPaymentResponse,
   BackendConfirmationRequest,
   BackendConfirmationResponse,
+  BackendOrderStatusResponse,
 } from "../../types/backend";
 
 function resolveApiBaseUrl(): string {
@@ -254,6 +255,14 @@ export async function getBackendCustomerPurchases(
 ): Promise<BackendPurchasesResponse> {
   return request<BackendPurchasesResponse>(
     `/customers/${encodeURIComponent(walletAddress)}/purchases`,
+  );
+}
+
+export async function getBackendOrderStatus(
+  reference: string,
+): Promise<BackendOrderStatusResponse> {
+  return request<BackendOrderStatusResponse>(
+    `/orders/${encodeURIComponent(reference)}`,
   );
 }
 

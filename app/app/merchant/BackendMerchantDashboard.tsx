@@ -1,19 +1,14 @@
 "use client";
 
 import {
-  useCallback,
   useEffect,
   useState,
 } from "react";
 import type { FormEvent } from "react";
 
-import {
-  useConnection,
-  useWallet,
-} from "@solana/wallet-adapter-react";
+import { useWallet } from "@solana/wallet-adapter-react";
 import {
   Keypair,
-  PublicKey,
 } from "@solana/web3.js";
 
 import { SolanaPayQRCode } from "../../src/components/SolanaPayQRCode";
@@ -26,9 +21,18 @@ import {
   getApiErrorMessage,
   formatRawAmount,
   ApiClientError,
-  confirmBackendPurchase,
+  getBackendOrderStatus,
 } from "../../src/lib/api/client";
-import { findSignatureByReference } from "../../src/lib/solana-pay/find-reference";
+import {
+  loadPreparedOrders,
+  removePreparedOrder,
+  savePreparedOrder,
+} from "../../src/lib/orders/order-storage";
+import type { PreparedOrder } from "../../src/lib/orders/order-storage";
+import {
+  mapOrderStatus,
+  type OrderDisplayStatus,
+} from "../../src/lib/orders/order-status";
 
 import type {
   BackendMerchantResponse,
@@ -38,26 +42,28 @@ import styles from "./merchant.module.css";
 
 const MERCHANT_ID = "demo-merchant";
 
-interface PreparedOrder {
-  orderId: string;
-  description: string;
-  amount: number;
-  reference: string;
-}
+type ConfirmationState = OrderDisplayStatus | {
+  kind: "error";
+  code: string;
+  message: string;
+};
 
-type ConfirmationState =
-  | { kind: "awaiting"; timedOut?: boolean }
-  | { kind: "confirming" }
-  | {
-      kind: "confirmed";
-      purchaseId: string;
-      signature: string;
-    }
-  | {
-      kind: "error";
-      code: string;
-      message: string;
-    };
+const ORDER_TTL_SECONDS = readPositiveInteger(
+  process.env.NEXT_PUBLIC_ORDER_TTL_SECONDS,
+  900,
+);
+const ORDER_GRACE_SECONDS = readPositiveInteger(
+  process.env.NEXT_PUBLIC_PENDING_ORDER_GRACE_SECONDS,
+  3600,
+);
+const ORDER_STATUS_POLL_MS = 3000;
+
+function readPositiveInteger(value: string | undefined, fallback: number) {
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0
+    ? parsed
+    : fallback;
+}
 
 export default function BackendMerchantDashboard() {
   const { connected, publicKey } = useWallet();
@@ -125,8 +131,6 @@ function MerchantWorkspace({
 }: {
   walletAddress: string;
 }) {
-  const { connection } = useConnection();
-
   const [merchant, setMerchant] =
     useState<BackendMerchantResponse | null>(null);
 
@@ -137,11 +141,9 @@ function MerchantWorkspace({
   const [amount, setAmount] = useState("");
   const [preparedOrder, setPreparedOrder] =
     useState<PreparedOrder | null>(null);
-  const [qrReadyReference, setQrReadyReference] =
-    useState<string | null>(null);
   const [confirmationState, setConfirmationState] =
     useState<ConfirmationState>({ kind: "awaiting" });
-  const [confirmationAttempt, setConfirmationAttempt] =
+  const [statusCheckAttempt, setStatusCheckAttempt] =
     useState(0);
 
   const [message, setMessage] = useState("");
@@ -200,84 +202,88 @@ function MerchantWorkspace({
     };
   }, [refreshVersion]);
 
-  const handleQrReady = useCallback((reference: string) => {
-    setQrReadyReference(reference);
-  }, []);
-
   useEffect(() => {
-    if (
-      !preparedOrder ||
-      qrReadyReference !== preparedOrder.reference
-    ) {
+    const savedOrders = loadPreparedOrders();
+    if (savedOrders === null) {
+      setMessage("Saved orders could not be read from this browser.");
       return;
     }
 
+    const latestOrder = savedOrders[0];
+    if (latestOrder) {
+      setPreparedOrder(latestOrder);
+      setOrderId(latestOrder.orderId);
+      setDescription(latestOrder.description);
+      setAmount(String(latestOrder.amount));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!preparedOrder) return;
+
     const order = preparedOrder;
-    const controller = new AbortController();
     let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stopAt =
+      (order.createdAt +
+        ORDER_TTL_SECONDS +
+        ORDER_GRACE_SECONDS) *
+      1000;
 
     setConfirmationState({ kind: "awaiting" });
 
-    async function checkForPayment() {
+    async function checkOrderStatus() {
+      let confirmed = false;
       try {
-        const signature = await findSignatureByReference(
-          connection,
-          new PublicKey(order.reference),
-          { signal: controller.signal },
+        const orderStatus = await getBackendOrderStatus(
+          order.reference,
         );
+        if (!active) return;
 
-        if (!active || controller.signal.aborted) {
-          return;
-        }
-
-        if (!signature) {
-          setConfirmationState({
-            kind: "awaiting",
-            timedOut: true,
-          });
-          return;
-        }
-
-        setConfirmationState({ kind: "confirming" });
-        const confirmation = await confirmBackendPurchase({
-          signature,
-          reference: order.reference,
-        });
-
-        if (active) {
-          setConfirmationState({
-            kind: "confirmed",
-            purchaseId: confirmation.purchaseId,
-            signature,
-          });
-        }
+        const nextState = mapOrderStatus(orderStatus);
+        confirmed = nextState.kind === "confirmed";
+        setConfirmationState(
+          nextState.kind === "awaiting" && Date.now() >= stopAt
+            ? { kind: "expired" }
+            : nextState,
+        );
       } catch (error) {
-        if (!active || controller.signal.aborted) {
-          return;
+        if (!active) return;
+        const code = error instanceof ApiClientError
+          ? error.code
+          : "ORDER_STATUS_FAILED";
+        if (code === "ORDER_NOT_FOUND") {
+          setConfirmationState(
+            Date.now() >= stopAt
+              ? { kind: "expired" }
+              : { kind: "awaiting" },
+          );
+        } else {
+          setConfirmationState({
+            kind: "error",
+            code,
+            message: getApiErrorMessage(error),
+          });
         }
+      }
 
-        setConfirmationState({
-          kind: "error",
-          code:
-            error instanceof ApiClientError
-              ? error.code
-              : "SIGNATURE_LOOKUP_FAILED",
-          message: getApiErrorMessage(error),
-        });
+      if (active && !confirmed && Date.now() < stopAt) {
+        timer = setTimeout(
+          () => void checkOrderStatus(),
+          ORDER_STATUS_POLL_MS,
+        );
       }
     }
 
-    void checkForPayment();
+    void checkOrderStatus();
 
     return () => {
       active = false;
-      controller.abort();
+      if (timer) clearTimeout(timer);
     };
   }, [
-    connection,
     preparedOrder,
-    qrReadyReference,
-    confirmationAttempt,
+    statusCheckAttempt,
   ]);
 
   function handlePrepareOrder(
@@ -337,19 +343,25 @@ function MerchantWorkspace({
       return;
     }
 
-    const reference = Keypair.generate()
-      .publicKey.toBase58();
+    const reference = Keypair.generate().publicKey.toBase58();
 
-    setPreparedOrder({
+    const order: PreparedOrder = {
       orderId: normalizedOrderId,
       description: normalizedDescription,
       amount: numericAmount,
       reference,
-    });
+      createdAt: Math.floor(Date.now() / 1000),
+    };
 
+    setPreparedOrder(order);
+    setConfirmationState({ kind: "awaiting" });
+    if (!savePreparedOrder(order)) {
+      setMessage("Order prepared, but it could not be saved in this browser.");
+      return;
+    }
 
     setMessage(
-      "Order prepared. The customer wallet must request and approve the transaction. Payment is not confirmed."
+      "Order prepared. The customer wallet must approve the payment request."
     );
   }
 
@@ -371,8 +383,10 @@ function MerchantWorkspace({
   }
 
   function resetOrder() {
+    const removed = preparedOrder
+      ? removePreparedOrder(preparedOrder.reference)
+      : true;
     setPreparedOrder(null);
-    setQrReadyReference(null);
     setConfirmationState({ kind: "awaiting" });
     setOrderId("");
     setDescription("");
@@ -380,9 +394,9 @@ function MerchantWorkspace({
 
     setError("");
 
-    setMessage(
-      "Local form cleared. Previously shared payment links and backend orders have not been cancelled."
-    );
+    setMessage(removed
+      ? "Local order cleared. Previously shared payment links and backend orders have not been cancelled."
+      : "Local order cleared, but its saved browser copy could not be removed.");
   }
 
   return (
@@ -547,15 +561,20 @@ function MerchantWorkspace({
                     className={
                       confirmationState.kind === "confirmed"
                         ? styles.completed
-                        : styles.pending
+                        : confirmationState.kind === "expired" ||
+                            confirmationState.kind === "error"
+                          ? styles.cancelled
+                          : styles.pending
                     }
                     role="status"
                   >
-                    {confirmationState.kind === "confirming"
-                      ? "Confirming"
-                      : confirmationState.kind === "confirmed"
-                        ? "Confirmed"
-                        : "Awaiting customer payment"}
+                    {confirmationState.kind === "confirmed"
+                      ? "Confirmed"
+                      : confirmationState.kind === "expired"
+                        ? "Expired"
+                        : confirmationState.kind === "error"
+                          ? "Status unavailable"
+                          : "Awaiting payment"}
                   </span>
 
                   <h3>{preparedOrder.orderId}</h3>
@@ -584,7 +603,6 @@ function MerchantWorkspace({
 
                   <SolanaPayQRCode
                     key={preparedOrder.reference}
-                    onReady={handleQrReady}
                     request={{
                       merchantId: MERCHANT_ID,
                       orderId: preparedOrder.orderId,
@@ -594,28 +612,24 @@ function MerchantWorkspace({
                     }}
                   />
 
-                  {confirmationState.kind === "confirming" && (
-                    <p role="status">
-                      Payment found. Confirming it with the backend...
-                    </p>
-                  )}
-
                   {confirmationState.kind === "confirmed" && (
                     <>
                       <p role="status">
                         Purchase ID:{" "}
                         <code>{confirmationState.purchaseId}</code>
                       </p>
-                      <a
-                        href={
-                          "https://explorer.solana.com/tx/" +
-                          `${confirmationState.signature}?cluster=devnet`
-                        }
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        View transaction on Solana Explorer
-                      </a>
+                      {confirmationState.signature && (
+                        <a
+                          href={
+                            "https://explorer.solana.com/tx/" +
+                            `${confirmationState.signature}?cluster=devnet`
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          View transaction on Solana Explorer
+                        </a>
+                      )}
                     </>
                   )}
 
@@ -626,31 +640,13 @@ function MerchantWorkspace({
                     </p>
                   )}
 
-                  {confirmationState.kind === "awaiting" &&
-                    confirmationState.timedOut && (
-                      <>
-                        <p role="status">
-                          No confirmed payment was found before the
-                          check timed out.
-                        </p>
-                        <button
-                          type="button"
-                          className={styles.secondaryButton}
-                          onClick={() =>
-                            setConfirmationAttempt((attempt) => attempt + 1)
-                          }
-                        >
-                          Check again
-                        </button>
-                      </>
-                    )}
-
-                  {confirmationState.kind === "error" && (
+                  {(confirmationState.kind === "expired" ||
+                    confirmationState.kind === "error") && (
                     <button
                       type="button"
                       className={styles.secondaryButton}
                       onClick={() =>
-                        setConfirmationAttempt((attempt) => attempt + 1)
+                        setStatusCheckAttempt((attempt) => attempt + 1)
                       }
                     >
                       Check again

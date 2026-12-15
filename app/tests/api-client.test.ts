@@ -12,6 +12,7 @@ import {
   ApiClientError,
   confirmBackendPurchase,
   createBackendPayment,
+  getBackendOrderStatus,
   getApiBaseUrl,
   getBackendHealth,
   getBackendMerchant,
@@ -149,6 +150,24 @@ describe("Backend API client", () => {
         method: "POST",
         body: JSON.stringify(confirmation),
       }),
+    );
+  });
+
+  it("fetches order status using its payment reference", async () => {
+    const payload = {
+      status: "confirmed",
+      purchaseId: "purchase-123",
+      signature: "chain-signature",
+      amount: "50",
+      createdAt: 100,
+    };
+    fetchMock.mockResolvedValueOnce(jsonResponse(payload));
+
+    await expect(getBackendOrderStatus("payment reference"))
+      .resolves.toEqual(payload);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${getApiBaseUrl()}/orders/payment%20reference`,
+      expect.objectContaining({ cache: "no-store" }),
     );
   });
 

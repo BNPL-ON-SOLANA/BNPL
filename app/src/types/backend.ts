@@ -77,3 +77,11 @@ export interface BackendConfirmationResponse {
   status: string;
   purchaseId: string;
 }
+
+export interface BackendOrderStatusResponse {
+  status: "pending" | "confirmed" | "expired";
+  purchaseId: string;
+  signature: string | null;
+  amount: string;
+  createdAt: number;
+}
