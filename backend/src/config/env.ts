@@ -7,12 +7,13 @@ const envSchema = z.object({
   SETTLEMENT_MINT: z.string().min(1),
   CHAIN_MODE: z.enum(["mock", "real"]),
   PORT: z.coerce.number().int().positive().default(3000),
-  DB_PATH: z.string().min(1).default("purchases.sqlite"),
+  DATABASE_PATH: z.string().min(1).default("./data/bnpl.sqlite"),
   ORDER_TTL_SECONDS: z.coerce.number().int().positive().optional(),
   PENDING_ORDER_TTL_SECONDS: z.coerce.number().int().positive().optional(),
   PENDING_ORDER_GRACE_SECONDS: z.coerce.number().int().nonnegative().default(3600),
   MERCHANT_WALLET: z.string().min(1).optional(),
   FRONTEND_ORIGIN: z.string().url().optional(),
+  ICON_URL: z.string().url().default("https://example.com/icon.png"),
 });
 
 export type AppEnv = Omit<z.infer<typeof envSchema>, "ORDER_TTL_SECONDS"> & { ORDER_TTL_SECONDS: number };

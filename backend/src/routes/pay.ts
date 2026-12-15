@@ -28,7 +28,7 @@ function parsePublicKey(value: string, field: string): PublicKey {
 }
 
 export function createPayRouter(options: BackendOptions = {}) {
-  const merchantService = new MerchantService(options.merchantWallet);
+  const merchantService = new MerchantService(options.merchantWallet, options.iconUrl);
   const chainReader = options.chainReader ?? new MockChainReader();
   const store = options.store ?? new SqlitePurchaseStore(":memory:", options.pendingOrderTtlSeconds ?? 900, options.pendingOrderGraceSeconds ?? 3600);
   const settlementMint = options.settlementMint ?? new PublicKey("11111111111111111111111111111111");

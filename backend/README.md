@@ -50,7 +50,9 @@ The required names are `RPC_URL`, `PROGRAM_ID`, `POOL_ADDRESS`, `SETTLEMENT_MINT
 
 `MERCHANT_WALLET` is also required when `CHAIN_MODE=real`.
 
-The optional names are `PORT`, `DB_PATH`, `ORDER_TTL_SECONDS`, and `PENDING_ORDER_GRACE_SECONDS`.
+The optional names are `PORT`, `DATABASE_PATH`, `ORDER_TTL_SECONDS`, and `PENDING_ORDER_GRACE_SECONDS`.
+
+The database path defaults to `./data/bnpl.sqlite`. The server creates its parent folder on startup. Mount persistent storage at that folder when hosting the backend.
 
 The order TTL defaults to 900 seconds. `PENDING_ORDER_TTL_SECONDS` remains supported as an older name.
 
