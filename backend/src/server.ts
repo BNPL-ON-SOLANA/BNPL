@@ -6,6 +6,7 @@ import { healthRouter } from "./routes/health.js";
 import { createPayRouter } from "./routes/pay.js";
 import { createPurchaseRouter } from "./routes/purchases.js";
 import { createSetupRouter } from "./routes/setup.js";
+import { createRepayRouter } from "./routes/repay.js";
 import { SqlitePurchaseStore, type PurchaseStore } from "./services/purchase-store.js";
 import { MockChainReader } from "./chain/reader.js";
 import type { ChainReader } from "./chain/reader.js";
@@ -46,7 +47,9 @@ export function createApp(options: BackendOptions = {}) {
   app.use(healthRouter);
   // Wallets call these endpoints directly and they only return a label or an unsigned transaction.
   app.use("/pay", cors());
+  app.use("/repay", cors());
   app.use(createPayRouter(resolvedOptions));
+  app.use(createRepayRouter(resolvedOptions));
   app.use(createPurchaseRouter(resolvedOptions));
   app.use(createSetupRouter(resolvedOptions));
   app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {

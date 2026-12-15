@@ -13,6 +13,7 @@ export interface ChainReader {
   findPendingOrderReference(signature: string, orders: PendingOrder[]): Promise<string | null>;
   findSignatureForReference(reference: PublicKey): Promise<string | null>;
   listPurchaseRecords(customer: PublicKey): Promise<PurchaseRecord[]>;
+  findPurchaseRecord(customer: PublicKey, purchaseId: Uint8Array): Promise<PurchaseRecord | null>;
 }
 
 export class MockChainReader implements ChainReader {
@@ -43,6 +44,7 @@ export class MockChainReader implements ChainReader {
   async findPendingOrderReference(_signature: string, _orders: PendingOrder[]): Promise<string | null> { return null; }
   async findSignatureForReference(_reference: PublicKey): Promise<string | null> { return null; }
   async listPurchaseRecords(_customer: PublicKey): Promise<PurchaseRecord[]> { return []; }
+  async findPurchaseRecord(_customer: PublicKey, _purchaseId: Uint8Array): Promise<PurchaseRecord | null> { return null; }
 }
 
 export class RealChainReader implements ChainReader {
@@ -73,6 +75,10 @@ export class RealChainReader implements ChainReader {
     const info = await this.getAccountInfo(findPurchasePda(customer, purchaseId, this.programId));
     if (!info) throw new ApiError(404, "PURCHASE_NOT_FOUND", "Purchase record does not exist");
     return decodePurchaseRecord(info);
+  }
+  async findPurchaseRecord(customer: PublicKey, purchaseId: Uint8Array) {
+    const info = await this.getAccountInfo(findPurchasePda(customer, purchaseId, this.programId));
+    return info ? decodePurchaseRecord(info) : null;
   }
   async confirmPurchase(signature: string, order: PendingOrder): Promise<PurchaseState> {
     const transaction = await this.getValidTransaction(signature);
