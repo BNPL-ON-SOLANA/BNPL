@@ -117,4 +117,51 @@ describe("real chain reader errors", () => {
     expect(record.original_amount).toBe(50n);
     expect(record.status).toBe("Outstanding");
   });
+
+  it("lists customer purchase records with discriminator and customer filters", async () => {
+    const purchaseData = Buffer.concat([
+      Buffer.from(accountDiscriminator("PurchaseRecord")),
+      customer.toBuffer(),
+      reference.toBuffer(),
+      Buffer.from(order.purchaseId, "hex"),
+      u64(50n),
+      u64(40n),
+      u64(10n),
+      i64(1000n),
+      Buffer.from([0, 1]),
+    ]);
+    const connection = {
+      getProgramAccounts: vi.fn().mockResolvedValue([
+        { pubkey: reference, account: { data: purchaseData } },
+      ]),
+    } as any;
+    const reader = new RealChainReader(connection, program, customer);
+
+    const purchases = await reader.listPurchaseRecords(customer);
+
+    expect(purchases).toHaveLength(1);
+    expect(purchases[0]).toMatchObject({
+      customer: customer.toBase58(),
+      merchant: reference.toBase58(),
+      original_amount: 50n,
+      outstanding_debt: 40n,
+      amount_repaid: 10n,
+      status: "Outstanding",
+    });
+    expect(connection.getProgramAccounts).toHaveBeenCalledWith(
+      program,
+      expect.objectContaining({
+        filters: [
+          {
+            memcmp: {
+              offset: 0,
+              bytes: Buffer.from(accountDiscriminator("PurchaseRecord")).toString("base64"),
+              encoding: "base64",
+            },
+          },
+          { memcmp: { offset: 8, bytes: customer.toBase58() } },
+        ],
+      }),
+    );
+  });
 });

@@ -56,8 +56,35 @@ export function createPurchaseRouter(options: BackendOptions = {}) {
       response.json({ creditLimit: account.credit_limit.toString(), usedCredit: account.used_credit.toString() });
     } catch (error) { next(error); }
   });
-  router.get("/customers/:wallet/purchases", (request, response, next) => {
-    try { const customer = wallet(request.params.wallet, "wallet"); response.json({ purchases: store.listPurchases(customer) }); } catch (error) { next(error); }
+  router.get("/customers/:wallet/purchases", async (request, response, next) => {
+    try {
+      const customer = wallet(request.params.wallet, "wallet");
+      if (chainMode === "mock") {
+        response.json({ purchases: store.listPurchases(customer) });
+        return;
+      }
+
+      const signatures = new Map(
+        store.listPurchases(customer).map((purchase) => [purchase.purchaseId, purchase.signature]),
+      );
+      const records = await reader.listPurchaseRecords(new PublicKey(customer));
+      response.json({
+        purchases: records.map((record) => {
+          const purchaseId = Buffer.from(record.purchase_id).toString("hex");
+          return {
+            purchaseId,
+            signature: signatures.get(purchaseId) ?? "",
+            customer: record.customer,
+            merchant: record.merchant,
+            originalAmount: record.original_amount.toString(),
+            outstandingDebt: record.outstanding_debt.toString(),
+            amountRepaid: record.amount_repaid.toString(),
+            dueAt: record.due_at.toString(),
+            status: record.status,
+          };
+        }),
+      });
+    } catch (error) { next(error); }
   });
   return router;
 }

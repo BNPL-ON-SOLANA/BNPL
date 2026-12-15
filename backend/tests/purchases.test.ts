@@ -6,6 +6,8 @@ import { SqlitePurchaseStore } from "../src/services/purchase-store.js";
 import { MockChainReader } from "../src/chain/reader.js";
 import { vi } from "vitest";
 import { loadEnv } from "../src/config/env.js";
+import { RealChainReader } from "../src/chain/reader.js";
+import { accountDiscriminator } from "../src/chain/pda.js";
 
 const wallet = new PublicKey("11111111111111111111111111111111").toBase58();
 const reference = "BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ";
@@ -47,6 +49,45 @@ describe("purchase tracking", () => {
 
     const unknown = await request(app).get(`/orders/${"ComputeBudget111111111111111111111111111111"}`);
     expect(unknown.status).toBe(404);
+  });
+
+  it("returns real mode purchase history from chain accounts", async () => {
+    const purchaseData = Buffer.concat([
+      Buffer.from(accountDiscriminator("PurchaseRecord")),
+      new PublicKey(wallet).toBuffer(),
+      new PublicKey("BPFLoaderUpgradeab1eCPJ8u2gE6K7fQw5sT4rY3xZ").toBuffer(),
+      Buffer.from("12".repeat(16), "hex"),
+      Buffer.from("3200000000000000", "hex"),
+      Buffer.from("1400000000000000", "hex"),
+      Buffer.alloc(8),
+      Buffer.from("e803000000000000", "hex"),
+      Buffer.from([0, 1]),
+    ]);
+    const connection = {
+      getProgramAccounts: vi.fn().mockResolvedValue([
+        { pubkey: new PublicKey(reference), account: { data: purchaseData } },
+      ]),
+    } as any;
+    const reader = new RealChainReader(
+      connection,
+      new PublicKey("ComputeBudget111111111111111111111111111111"),
+      new PublicKey(wallet),
+    );
+    const response = await request(createApp({ chainMode: "real", chainReader: reader }))
+      .get(`/customers/${wallet}/purchases`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.purchases).toMatchObject([
+      {
+        purchaseId: "12".repeat(16),
+        signature: "",
+        originalAmount: "50",
+        outstandingDebt: "20",
+        amountRepaid: "0",
+        dueAt: "1000",
+        status: "Outstanding",
+      },
+    ]);
   });
 
   it("rejects a duplicate signature", async () => {
