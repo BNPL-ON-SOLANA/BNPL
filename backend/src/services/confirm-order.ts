@@ -1,3 +1,4 @@
+import { PublicKey } from "@solana/web3.js";
 import { ApiError } from "../errors/api-error.js";
 import type { ChainReader } from "../chain/reader.js";
 import type { ChainMode } from "../config/options.js";
@@ -16,13 +17,27 @@ export async function confirmOrder(
   options: ConfirmOrderOptions,
 ) {
   const { store, reader, chainMode, now } = options;
-  const order = store.getPendingOrder(reference, now);
+  let order = store.getPendingOrder(reference, now);
 
   if (!order) {
-    if (store.isPendingOrderExpired(reference, now)) {
-      throw new ApiError(410, "ORDER_EXPIRED", "Pending order has expired");
+    const expiredOrder = store.getPendingOrderWithinGrace(reference, now);
+    if (expiredOrder && store.isPendingOrderExpired(reference, now)) {
+      const onChainSignature = chainMode === "real"
+        ? await reader.findSignatureForReference(new PublicKey(reference))
+        : null;
+      if (!onChainSignature) {
+        throw new ApiError(410, "ORDER_EXPIRED", "Pending order has expired");
+      }
+      if (onChainSignature !== signature) {
+        throw new ApiError(422, "SIGNATURE_MISMATCH", "Signature does not match the payment reference");
+      }
+      order = expiredOrder;
+    } else {
+      if (store.isPendingOrderExpired(reference, now)) {
+        throw new ApiError(410, "ORDER_EXPIRED", "Pending order has expired");
+      }
+      throw new ApiError(404, "ORDER_NOT_FOUND", "No pending order exists for this reference");
     }
-    throw new ApiError(404, "ORDER_NOT_FOUND", "No pending order exists for this reference");
   }
 
   const resolvedReference = chainMode === "mock"

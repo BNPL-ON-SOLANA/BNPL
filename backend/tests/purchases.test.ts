@@ -85,6 +85,57 @@ describe("purchase tracking", () => {
     expect(store.getPendingOrder(reference, now)).toBeNull();
   });
 
+  it("confirms a late order when the chain has its successful transaction", async () => {
+    let now = 100;
+    const store = new SqlitePurchaseStore(":memory:", 10, 30);
+    const reader = new MockChainReader();
+    vi.spyOn(reader, "findSignatureForReference").mockResolvedValue("late-signature");
+    vi.spyOn(reader, "findPendingOrderReference").mockResolvedValue(reference);
+    const app = createApp({
+      store,
+      chainReader: reader,
+      chainMode: "real",
+      clock: () => now,
+      pendingOrderTtlSeconds: 10,
+      pendingOrderGraceSeconds: 30,
+    });
+    store.savePendingOrder({ reference, purchaseId: "00".repeat(16), amount: "50", merchant: wallet, customer: wallet, createdAt: 100 });
+    now = 111;
+
+    const result = await request(app).post("/purchases/confirm")
+      .send({ signature: "late-signature", reference });
+
+    expect(result.status).toBe(201);
+    expect(result.body).toMatchObject({
+      status: "confirmed",
+      purchaseId: expect.any(String),
+    });
+  });
+
+  it("returns 410 for a late order without a successful on chain transaction", async () => {
+    let now = 100;
+    const store = new SqlitePurchaseStore(":memory:", 10, 30);
+    const reader = new MockChainReader();
+    const signatureLookup = vi.spyOn(reader, "findSignatureForReference");
+    const app = createApp({
+      store,
+      chainReader: reader,
+      chainMode: "real",
+      clock: () => now,
+      pendingOrderTtlSeconds: 10,
+      pendingOrderGraceSeconds: 30,
+    });
+    store.savePendingOrder({ reference, purchaseId: "11".repeat(16), amount: "50", merchant: wallet, customer: wallet, createdAt: 100 });
+    now = 111;
+
+    const result = await request(app).post("/purchases/confirm")
+      .send({ signature: "late-signature", reference });
+
+    expect(result.status).toBe(410);
+    expect(result.body.error.code).toBe("ORDER_EXPIRED");
+    expect(signatureLookup).toHaveBeenCalledOnce();
+  });
+
   it("returns 404 for an unknown reference without calling the reader", async () => {
     const reader = new MockChainReader();
     const readerSpy = vi.spyOn(reader, "findPendingOrderReference");
