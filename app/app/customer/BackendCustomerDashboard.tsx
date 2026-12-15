@@ -527,13 +527,15 @@ function PurchaseCard({
 
         <p className="customer-muted">
           Confirmation identifier:
-          {" "}{purchase.signature}
+          {" "}{purchase.signature ?? "Not recorded by this backend"}
         </p>
 
-        <p className="customer-muted">
-          Development confirmations may contain
-          simulated signatures.
-        </p>
+        {purchase.signature && (
+          <p className="customer-muted">
+            Development confirmations may contain
+            simulated signatures.
+          </p>
+        )}
       </details>
     </article>
   );

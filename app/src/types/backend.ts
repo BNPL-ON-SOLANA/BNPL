@@ -32,7 +32,7 @@ export interface BackendCreditResponse {
 
 export interface BackendPurchase {
   purchaseId: string;
-  signature: string;
+  signature: string | null;
   customer: string;
   merchant: string;
   originalAmount: string;

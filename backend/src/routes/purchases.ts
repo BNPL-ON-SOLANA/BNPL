@@ -73,7 +73,7 @@ export function createPurchaseRouter(options: BackendOptions = {}) {
           const purchaseId = Buffer.from(record.purchase_id).toString("hex");
           return {
             purchaseId,
-            signature: signatures.get(purchaseId) ?? "",
+            signature: signatures.get(purchaseId) ?? null,
             customer: record.customer,
             merchant: record.merchant,
             originalAmount: record.original_amount.toString(),

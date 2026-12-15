@@ -80,7 +80,7 @@ describe("purchase tracking", () => {
     expect(response.body.purchases).toMatchObject([
       {
         purchaseId: "12".repeat(16),
-        signature: "",
+        signature: null,
         originalAmount: "50",
         outstandingDebt: "20",
         amountRepaid: "0",
