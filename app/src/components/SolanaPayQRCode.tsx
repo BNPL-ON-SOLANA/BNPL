@@ -19,10 +19,12 @@ import styles from "./SolanaPayQRCode.module.css";
 
 interface SolanaPayQRCodeProps {
   request: CheckoutPaymentRequest;
+  onReady?: (reference: string) => void;
 }
 
 export function SolanaPayQRCode({
   request,
+  onReady,
 }: SolanaPayQRCodeProps) {
   const {
     merchantId,
@@ -95,6 +97,7 @@ export function SolanaPayQRCode({
 
         setPaymentUrl(paymentLink.url);
         setQrImage(image);
+        onReady?.(reference);
       } catch (err) {
         if (!active) {
           return;
@@ -123,6 +126,7 @@ export function SolanaPayQRCode({
     description,
     amount,
     reference,
+    onReady,
   ]);
 
   async function copyPaymentLink() {

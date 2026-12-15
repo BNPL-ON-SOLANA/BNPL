@@ -14,6 +14,7 @@ requests, customer credit information, and the backend API.
 - Customer credit and purchase information.
 - Solana Pay transaction request links.
 - Payment QR code generation.
+- Merchant purchase confirmation by payment reference.
 - Browser-based checkout preview.
 - Checkout request validation.
 - API error and timeout handling.
@@ -135,6 +136,20 @@ Reference:
 
 https://solana.com/developers/docs/tools/solana-pay/specification/version1
 
+## Purchase confirmation by reference
+
+After the Solana Pay QR code is ready, the merchant
+dashboard checks the payment reference every two seconds
+for up to two minutes. It accepts only a successful
+confirmed or finalized transaction, then sends its
+signature and reference to the backend for verification.
+
+The dashboard shows the confirmed purchase ID and a
+devnet explorer link. If checking times out or the backend
+rejects confirmation, the dashboard shows the error and
+offers a Check again button. Polling stops when the order
+is cleared or the page is left.
+
 ## Browser checkout preview
 
 The browser checkout page is a separate, read-only
@@ -193,11 +208,12 @@ npm test
 | Test suite | Tests |
 | --- | ---: |
 | Credit calculations | 30 |
-| API client | 7 |
+| API client | 9 |
 | API configuration | 15 |
 | Checkout validation | 38 |
 | Solana Pay transaction requests | 26 |
-| Total | 116 |
+| Reference signature polling | 4 |
+| Total | 122 |
 
 ## CI compatibility
 

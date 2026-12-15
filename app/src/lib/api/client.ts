@@ -362,6 +362,29 @@ export async function confirmBackendMockPurchase(
   );
 }
 
+export async function confirmBackendPurchase(
+  confirmation: BackendConfirmationRequest,
+): Promise<BackendConfirmationResponse> {
+  if (
+    !confirmation.signature.trim() ||
+    !confirmation.reference.trim()
+  ) {
+    throw new ApiClientError(
+      "Signature and payment reference are required.",
+      "INVALID_CONFIRMATION",
+      400,
+    );
+  }
+
+  return request<BackendConfirmationResponse>(
+    "/purchases/confirm",
+    {
+      method: "POST",
+      body: JSON.stringify(confirmation),
+    },
+  );
+}
+
 /**
  * Convert an unsigned raw integer string to BigInt.
  */
