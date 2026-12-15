@@ -26,6 +26,7 @@ export interface PurchaseStore {
   getPendingOrder(reference: string, now: number): PendingOrder | null;
   getPendingOrderWithinGrace(reference: string, now: number): PendingOrder | null;
   listPendingOrders(now: number): PendingOrder[];
+  listPendingOrdersWithinGrace(now: number): PendingOrder[];
   isPendingOrderExpired(reference: string, now: number): boolean;
   deleteExpiredPendingOrders(now: number): void;
   hasPurchase(purchaseId: string): boolean;
@@ -79,6 +80,10 @@ export class SqlitePurchaseStore implements PurchaseStore {
 
   listPendingOrders(now: number) {
     return (this.db.prepare("SELECT reference, purchase_id as purchaseId, amount, merchant, customer, created_at as createdAt FROM pending_orders ORDER BY created_at DESC").all() as PendingOrder[]).filter((order) => now - order.createdAt <= this.pendingOrderTtlSeconds);
+  }
+
+  listPendingOrdersWithinGrace(now: number) {
+    return (this.db.prepare("SELECT reference, purchase_id as purchaseId, amount, merchant, customer, created_at as createdAt FROM pending_orders ORDER BY created_at DESC").all() as PendingOrder[]).filter((order) => now - order.createdAt <= this.pendingOrderTtlSeconds + this.pendingOrderGraceSeconds);
   }
 
   isPendingOrderExpired(reference: string, now: number) {

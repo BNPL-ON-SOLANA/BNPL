@@ -11,6 +11,7 @@ const envSchema = z.object({
   ORDER_TTL_SECONDS: z.coerce.number().int().positive().optional(),
   PENDING_ORDER_TTL_SECONDS: z.coerce.number().int().positive().optional(),
   PENDING_ORDER_GRACE_SECONDS: z.coerce.number().int().nonnegative().default(3600),
+  CONFIRM_SWEEP_SECONDS: z.coerce.number().int().positive().default(15),
   MERCHANT_WALLET: z.string().min(1).optional(),
   FRONTEND_ORIGIN: z.string().url().optional(),
   ICON_URL: z.string().url().default("https://example.com/icon.png"),
